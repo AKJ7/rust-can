@@ -1,0 +1,11 @@
+[package]
+name = "rust-can"
+version = "0.1.0"
+edition = "2024"
+authors = ["AKJ7 <akj123429@gmail.com>"]
+
+description = "The can package provides controller area network support for Rust developers"
+license = "MIT"
+repository = "https://github.com/AKJ7/rust-can"
+
+[dependencies]
