@@ -1,0 +1,25 @@
+[package]
+name = "canbus"
+description = "Controller Area Network for Rust: one API over every CAN adapter, in the spirit of python-can"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["can", "can-bus", "canfd", "automotive", "socketcan"]
+categories = ["hardware-support"]
+
+[features]
+default = []
+# The backend conformance suite (canbus::conformance), for testing backends
+conformance = []
+
+[dependencies]
+canbus-core = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+canbus = { path = ".", features = ["conformance"] }
+
+[lints]
+workspace = true

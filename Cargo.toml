@@ -1,11 +1,27 @@
-[package]
-name = "rust-can"
+[workspace]
+resolver = "3"
+members = ["crates/canbus-core", "crates/canbus"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
 authors = ["AKJ7 <akj123429@gmail.com>"]
-
-description = "The can package provides controller area network support for Rust developers"
 license = "MIT"
 repository = "https://github.com/AKJ7/rust-can"
 
-[dependencies]
+[workspace.dependencies]
+canbus-core = { path = "crates/canbus-core", version = "0.1.0", default-features = false }
+embedded-can = "0.4.1"
+bitflags = "2"
+proptest = "1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"

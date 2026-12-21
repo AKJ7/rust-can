@@ -1,0 +1,44 @@
+//! The core of [canbus](https://docs.rs/canbus): frames, identifiers, bit timing,
+//! errors and the [`Bus`] trait, without any backend.
+//!
+//! Most programs use the `canbus` crate, which re-exports all of this. Depend on
+//! `canbus-core` directly to write a backend in its own crate, or to share frame
+//! types with firmware: without the default `std` feature it is `no_std` (it needs
+//! `alloc`).
+//!
+//! # Overview
+//!
+//! - [`Frame`] is what goes on the wire: a [`DataFrame`], [`RemoteFrame`],
+//!   [`FdFrame`], [`XlFrame`] or [`ErrorFrame`]. Constructors check their input, so
+//!   invalid frames can't be built.
+//! - [`Message`] is a frame plus what was observed about it: [`Timestamp`],
+//!   [`Channel`] and [`Direction`].
+//! - [`Bus`] sends and receives on one adapter channel; [`Filter`] selects what it
+//!   receives.
+//! - [`BitTiming`] and [`BitTimingFd`] describe bus timing, ported from python-can.
+
+#![no_std]
+
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
+pub mod bit_timing;
+pub mod bus;
+pub mod error;
+pub mod error_frame;
+pub mod filter;
+pub mod frame;
+pub mod id;
+pub mod message;
+
+pub use bit_timing::{BitTiming, BitTimingError, BitTimingFd, BitrateSegments, Samples, Segments};
+pub use bus::{Bus, BusExt, BusInfo, BusState, Capabilities, Messages};
+pub use error::{Error, ErrorKind, Result};
+pub use error_frame::{ControllerState, ErrorClass, ErrorFrame, ProtocolViolation};
+#[cfg(feature = "std")]
+pub use filter::SoftwareFilters;
+pub use filter::{Filter, matches_any};
+pub use frame::{DataFrame, FdFrame, Frame, FrameError, Protocol, RemoteFrame, XlFrame};
+pub use id::{ExtendedId, Id, IdExt, StandardId};
+pub use message::{Channel, Direction, Message, Timestamp, TimestampSource};
