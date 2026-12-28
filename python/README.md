@@ -35,8 +35,8 @@ with can.Bus("can0", interface="rust_socketcan") as bus:
 ## Log files
 
 The classes have python-can's names: `BLFReader`, `BLFWriter`, and the same for `ASC`,
-`CanutilsLog` (candump), `CSV` and `TRC`. `LogReader` and `Logger` choose by the extension,
-and leave other formats to python-can.
+`CanutilsLog` (candump), `CSV`, `MF4` (which needs no `asammdf`) and `TRC`. `LogReader` and
+`Logger` choose by the extension, and leave other formats to python-can.
 
 ```python
 import rust_can
@@ -68,7 +68,7 @@ can.io.logger.MESSAGE_WRITERS[".blf"] = rust_can.BLFWriter
 ## Testing
 
 ```sh
-pip install maturin pytest parameterized msgpack
+pip install maturin pytest parameterized msgpack asammdf
 maturin develop
 pytest
 ```

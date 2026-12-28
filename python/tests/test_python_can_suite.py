@@ -28,7 +28,7 @@ sys.modules.pop("test", None)
 
 from test import back2back_test, logformats_test  # noqa: E402
 
-FORMATS = ["ASC", "BLF", "CanutilsLog", "CSV", "TRC"]
+FORMATS = ["ASC", "BLF", "CanutilsLog", "CSV", "MF4", "TRC"]
 READERS = {f"{name}Reader": getattr(rust_can, f"{name}Reader") for name in FORMATS}
 WRITERS = {f"{name}Writer": getattr(rust_can, f"{name}Writer") for name in FORMATS}
 

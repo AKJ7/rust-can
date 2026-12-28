@@ -49,7 +49,7 @@ fn every_outcome() {
     crate::register("detect-8", |_| Err(Error::new(ErrorKind::Closed, ""))).unwrap();
     let names = [
         "detect-1", "detect-2", "detect-3", "detect-4", "detect-5", "detect-6", "detect-7",
-        "detect-8", "ixxat",
+        "detect-8", "elm327",
     ];
     let start = Instant::now();
     let outcomes = run(&names, 300);
@@ -101,7 +101,7 @@ fn some_only_work_alone() {
 #[test]
 fn only_registered_backends_get_a_detector() {
     let nothing = |_: &DetectOptions| Ok(Vec::new());
-    for name in ["no-such-backend", "virtual", "ixxat"] {
+    for name in ["no-such-backend", "virtual", "elm327"] {
         let error = register_detector(name, nothing).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
     }

@@ -37,8 +37,10 @@ def options(name):
     return {"relative_timestamp": False} if ".asc" in name else {}
 
 
-@pytest.mark.parametrize("extension", [*FORMATS, "asc.gz", "log.gz"])
+@pytest.mark.parametrize("extension", [*FORMATS, "mf4", "asc.gz", "log.gz"])
 def test_both_ways_with_python_can(tmp_path, extension):
+    if extension == "mf4":
+        pytest.importorskip("asammdf")
     path = tmp_path / f"log.{extension}"
     # CSV has no channels, and the names in candump's logs are text.
     compared = {"check_channel": extension[:3] not in ("csv", "log")}
@@ -78,10 +80,10 @@ def test_what_there_is_no_class_for(tmp_path):
 
 
 def test_files_in_memory():
-    for name in FORMATS:
+    for name in [*FORMATS, "mf4"]:
         reader = rust_can.io._READERS[f".{name}"]
         writer = rust_can.io._WRITERS[f".{name}"]
-        for kind in [io.BytesIO] if name == "blf" else [io.BytesIO, io.StringIO]:
+        for kind in [io.BytesIO] if name in ("blf", "mf4") else [io.BytesIO, io.StringIO]:
             file = kind()
             file.close, close = lambda: None, file.close
             with writer(file) as log:
@@ -91,6 +93,12 @@ def test_files_in_memory():
             with reader(file, **options(f".{name}")) as log:
                 same(list(log), messages(), check_channel=False)
             close()
+
+
+def test_mf4_without_a_database(tmp_path):
+    with pytest.raises(NotImplementedError, match="database"):
+        rust_can.MF4Writer(tmp_path / "x.mf4", database="x.dbc")
+    assert not (tmp_path / "x.mf4").exists()
 
 
 def test_appending(tmp_path):
@@ -116,6 +124,7 @@ def test_channels_of_messages_without(tmp_path):
         ("a.asc", {}, 0),
         ("b.blf", {"channel": 1}, 0),
         ("c.blf", {"channel": 3}, 2),
+        ("d.mf4", {}, 0),
         ("d.log", {}, "vcan0"),
         ("e.log", {"channel": "can5"}, "can5"),
     ]:

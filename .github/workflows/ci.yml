@@ -59,9 +59,11 @@ jobs:
         run: |
           mkdir status
           cargo +stable test --locked -p rust-can --test conformance | tee status/virtual.real.log
-          for backend in pcan kvaser vector; do
+          for backend in pcan kvaser vector tosun zlg toomoss etas nixnet nican neovi systec \
+            iscan neousys usb2can; do
             cargo +stable test --locked -p "sim-$backend" | tee "status/$backend.simulated.log"
           done
+          cargo +stable test --locked -p sim-ixxat -p sim-ixxat2 | tee status/ixxat.simulated.log
           for test in j2534=j2534 rp1210=rp1210 plin=plin kvaser_lin=kvaser-lin \
             vector_lin=vector-lin tosun_lin=tosun; do
             cargo +stable test --locked -p "sim-${test#*=}" \
@@ -92,7 +94,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: pip install python-can==4.6.1 msgpack
+      - run: pip install python-can==4.6.1 asammdf==8.8.27 msgpack
       - run: tools/check_logs.py check
       - run: CANBUS_TEST_PYTHON=$(command -v python) cargo test --locked -p rust-can --test udp_multicast python_can
 
@@ -120,7 +122,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets
       - run: |
-          pip install maturin pytest parameterized msgpack python-can==4.6.1
+          pip install maturin pytest parameterized msgpack asammdf==8.8.27 python-can==4.6.1
           maturin build --locked --out dist
           pip install dist/*.whl
       - name: Get python-can's tests

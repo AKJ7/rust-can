@@ -23,7 +23,8 @@ In code, the crate is called `canbus`.
 
 - **`rust-can`** opens buses by name, from code, a string, or python-can's configuration
   files. With the `tokio` feature, every bus is also async.
-- **`rust-can-io`** reads and writes log files: BLF, ASC, candump, TRC and CSV.
+- **`rust-can-io`** reads and writes log files: BLF, MF4, ASC, candump, TRC, CSV and
+  python-can's SQLite databases.
 - **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
 - **`rust-can-bridge32`** runs 32-bit J2534 and RP1210 drivers for 64-bit programs.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
@@ -119,6 +120,18 @@ are on by default.
 | `pcan` | Windows, Linux, macOS | simulated | a simulated PCAN-Basic |
 | `kvaser` | Windows, Linux | simulated | a simulated CANlib |
 | `vector` | Windows | simulated | a simulated XL Driver Library |
+| `tosun` | Windows, Linux | simulated | a simulated libTSCAN |
+| `zlg` | Windows | simulated | a simulated zlgcan |
+| `toomoss` | Windows, Linux, macOS | simulated | a simulated USB2XXX library |
+| `ixxat` | Windows | simulated | a simulated VCI |
+| `etas` | Windows | simulated | a simulated BOA |
+| `nixnet` | Windows, Linux | simulated | a simulated NI-XNET |
+| `nican` | Windows, 32-bit | simulated | a simulated NI-CAN |
+| `neovi` | Windows, Linux, macOS | simulated | a simulated icsneo40 |
+| `systec` | Windows | simulated | a simulated USB-CAN library |
+| `iscan` | Windows | simulated | a simulated isCAN library |
+| `neousys` | Windows, Linux | simulated | a simulated WDT_DIO |
+| `usb2can` | Windows, 32-bit | simulated | a simulated CANAL library |
 | `j2534` | Windows | simulated | a simulated J2534 driver |
 | `rp1210` | Windows | simulated | a simulated RP1210 driver |
 | `plin` | Windows | simulated | a simulated PLIN-API |
@@ -145,7 +158,7 @@ are on by default.
 - **experimental:** neither.
 
 Another crate can add a backend with `canbus::register`. The `ffi` feature helps with
-those that need a vendor's library, as `pcan`, `kvaser`, `vector` and the LIN backends do: it
+those that need a vendor's library, as `pcan`, `kvaser`, `ixxat` and many others do: it
 is loaded when a bus opens, so nothing has to be installed to build. To use one of those,
 install the vendor's driver. Most J2534 and RP1210 drivers are 32-bit, and run in
 [rust-can-bridge32](crates/canbus-bridge) for 64-bit programs. [tests/sim-demo](tests/sim-demo) is a complete example of a backend,
@@ -157,7 +170,7 @@ with a simulated library to test against.
 cargo test --workspace --all-features
 tools/test-vcan.sh        # SocketCAN and socketcand; Linux with the vcan module
 tools/check-features.sh   # every feature builds alone
-tools/check_logs.py check # log files, against python-can (pip install python-can)
+tools/check_logs.py check # log files, against python-can (pip install python-can asammdf)
 cd python && maturin develop && pytest    # the Python package; see its README
 ```
 

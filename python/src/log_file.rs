@@ -23,6 +23,7 @@ fn to_format(name: &str) -> PyResult<Format> {
         "asc" => Ok(Format::Asc),
         "blf" => Ok(Format::Blf),
         "csv" => Ok(Format::Csv),
+        "mf4" => Ok(Format::Mf4),
         "log" => Ok(Format::Candump),
         "trc" => Ok(Format::Trc),
         _ => Err(PyValueError::new_err(format!("unknown format `{name}`"))),

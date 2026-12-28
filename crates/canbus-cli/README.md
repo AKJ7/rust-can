@@ -26,7 +26,7 @@ can completions bash > /etc/bash_completion.d/can
   other programs. Vendors' libraries are loaded in processes of their own, so one that
   crashes does no harm.
 - **Log files** have the format that their extension says: `.blf`, `.asc`, `.log`
-  (candump), `.trc`, `.csv` or `.txt`. The text formats can be compressed with `.gz`.
+  (candump), `.trc`, `.csv`, `.mf4`, `.db` (SQLite) or `.txt`. The text formats can be compressed with `.gz`.
 - **`can logger`** starts a new file by size (`--file-size`) or time (`--file-time`).
 - **`can player`** can go faster (`--speed 10`), repeat (`--loop`), and shorten long pauses
   (`--skip 5`).

@@ -1,0 +1,22 @@
+[package]
+name = "sim-etas"
+description = "A simulated BOA library, to test the etas backend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# The rlib only makes cargo build the library before this package's tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+canbus-core.workspace = true
+sim-core = { path = "../sim-core" }
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["etas", "conformance", "tokio"] }
+
+[lints]
+workspace = true

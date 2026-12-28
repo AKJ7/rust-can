@@ -21,12 +21,14 @@ crate-type = ["cdylib"]
 [dependencies]
 # Every backend, as people who install this can't choose any later.
 canbus = { package = "rust-can", path = "../crates/canbus", default-features = false, features = [
-    "virtual", "socketcan", "socketcand", "pcan", "kvaser", "vector", "j2534", "rp1210", "plin",
+    "virtual", "socketcan", "socketcand", "pcan", "kvaser", "vector",
+    "tosun", "zlg", "toomoss", "ixxat", "etas", "nixnet", "nican", "neovi", "systec", "iscan",
+    "neousys", "usb2can", "j2534", "rp1210", "plin",
     "kvaser_lin", "vector_lin", "tosun_lin", "slcan", "serial", "robotell", "seeedstudio",
     "usbcan_analyzer", "gvret", "gs_usb", "cantact", "canalystii", "panda", "udp_multicast",
     "canexplorer_remote", "tls", "panda_udp",
 ] }
-canbus-io = { package = "rust-can-io", path = "../crates/canbus-io", features = ["blf", "gz"] }
+canbus-io = { package = "rust-can-io", path = "../crates/canbus-io", features = ["blf", "gz", "mf4"] }
 log = "0.4"
 # python-can needs Python 3.9, which is at its end
 pyo3 = { version = "0.30", features = ["abi3-py310"] }

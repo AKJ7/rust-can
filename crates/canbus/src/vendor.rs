@@ -1,14 +1,18 @@
 //! What the backends for vendor libraries share: taking turns at receiving, retrying
 //! sends, clocks, and bit timings.
 
+use std::ops::BitOr;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::frame::len_to_dlc;
 use crate::{
-    BitTiming, BitTimingFd, BusConfig, DataFrame, Error, ErrorKind, FdFrame, Frame, Message,
-    Options, RemoteFrame, Result, Timestamp, TimestampSource, Timing, id,
+    BitTiming, BitTimingFd, Bus, BusConfig, BusInfo, BusState, Capabilities, ControllerState,
+    CyclicTask, DataFrame, Error, ErrorClass, ErrorFrame, ErrorKind, FdFrame, Filter, Frame,
+    IdExt as _, Message, Options, Protocol, ProtocolViolation, RemoteFrame, Result,
+    SoftwareFilters, Timestamp, TimestampSource, Timing, id,
 };
 
 /// python-can's default for these backends.
@@ -26,6 +30,9 @@ const UNSURE_WAIT: Duration = Duration::from_millis(10);
 /// How long to wait before trying again when the transmit queue is full. The drivers have
 /// no event for when it has room.
 const QUEUE_FULL_PAUSE: Duration = Duration::from_millis(1);
+
+/// How long to go on sending when the library doesn't say why it doesn't.
+const UNKNOWN_REASON_LIMIT: Duration = Duration::from_secs(2);
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -162,6 +169,39 @@ pub(crate) fn nothing_yet<M>(wait: Duration) -> Reading<M> {
     Reading::Empty
 }
 
+/// The option `poll_interval`: how many seconds to wait before looking for messages again.
+pub(crate) fn poll_interval(options: &mut Options<'_>, default: Duration) -> Result<Duration> {
+    let Some(text) = options.string("poll_interval") else {
+        return Ok(default);
+    };
+    let seconds = text.trim().parse().ok();
+    let interval = seconds.and_then(|s| Duration::try_from_secs_f64(s).ok());
+    interval.filter(|i| !i.is_zero()).ok_or_else(|| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("`poll_interval` must be a number of seconds, not `{text}`"),
+        )
+    })
+}
+
+/// The error frame for a violation of the protocol.
+pub(crate) fn violation(violation: ProtocolViolation) -> ErrorFrame {
+    let class = match violation {
+        ProtocolViolation::Ack => ErrorClass::NO_ACK | ErrorClass::PROTOCOL,
+        _ => ErrorClass::PROTOCOL,
+    };
+    ErrorFrame::new(class | ErrorClass::BUS_ERROR).with_protocol_violation(violation)
+}
+
+/// The error frame for a new state of the controller.
+pub(crate) fn new_state(state: ControllerState) -> ErrorFrame {
+    let class = match state {
+        ControllerState::BusOff => ErrorClass::BUS_OFF | ErrorClass::CONTROLLER,
+        _ => ErrorClass::CONTROLLER,
+    };
+    ErrorFrame::new(class).with_controller_state(state)
+}
+
 /// The error for messages the driver had no room for.
 pub(crate) fn messages_lost() -> Error {
     Error::new(
@@ -279,6 +319,297 @@ impl RawFrame<'_> {
             return Ok(RemoteFrame::new(id, len as u8)?.into());
         }
         Ok(DataFrame::new(id, &self.data[..len])?.into())
+    }
+}
+
+/// A frame to send, with its fields as drivers want them.
+#[allow(clippy::struct_excessive_bools)] // they are flags
+pub(crate) struct Outgoing {
+    pub(crate) id: u32,
+    pub(crate) extended: bool,
+    pub(crate) remote: bool,
+    pub(crate) fd: bool,
+    pub(crate) brs: bool,
+    pub(crate) esi: bool,
+    /// In bytes; for a remote frame, the number asked for.
+    pub(crate) len: u8,
+    pub(crate) dlc: u8,
+    /// Followed by zeros.
+    pub(crate) data: [u8; 64],
+}
+
+impl Outgoing {
+    /// `BusInfo::check_send` made sure that the frame is no longer than 64 bytes.
+    pub(crate) fn new(frame: &Frame) -> Self {
+        let bytes = frame.data();
+        let mut data = [0; 64];
+        data[..bytes.len()].copy_from_slice(bytes);
+        let (fd, brs, esi) = match frame {
+            Frame::Fd(f) => (true, f.brs(), f.esi()),
+            _ => (false, false, false),
+        };
+        let (remote, len, dlc) = match frame {
+            Frame::Remote(f) => (true, f.dlc(), f.dlc()),
+            _ => (
+                false,
+                u8::try_from(bytes.len()).unwrap_or(64),
+                len_to_dlc(bytes.len()).unwrap_or(15),
+            ),
+        };
+        Self {
+            id: frame.id().map_or(0, |id| id.as_raw()),
+            extended: frame.id().is_some_and(|id| id.is_extended()),
+            remote,
+            fd,
+            brs,
+            esi,
+            len,
+            dlc,
+            data,
+        }
+    }
+
+    /// The first eight bytes, for a classic frame.
+    pub(crate) fn classic_data(&self) -> [u8; 8] {
+        let mut data = [0; 8];
+        data.copy_from_slice(&self.data[..8]);
+        data
+    }
+}
+
+/// What the configurations of these backends have in common.
+pub(crate) struct Basics {
+    pub(crate) fd: bool,
+    pub(crate) bitrate: u32,
+    pub(crate) data_bitrate: Option<u32>,
+    pub(crate) timing: Option<Timing>,
+    pub(crate) own_messages: bool,
+    /// From the option `listen_only`, or `state`, which python-can calls it.
+    pub(crate) listen_only: bool,
+    pub(crate) library: Option<PathBuf>,
+}
+
+impl Basics {
+    pub(crate) fn new(config: &BusConfig, options: &mut Options<'_>) -> Result<Self> {
+        check_timing(config)?;
+        let state = options.string("state").unwrap_or_default();
+        let passive = match state.to_ascii_lowercase().as_str() {
+            "" | "active" => false,
+            "passive" => true,
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    format!("`state` must be active or passive, not `{state}`"),
+                ));
+            }
+        };
+        Ok(Self {
+            fd: config.is_fd(),
+            bitrate: config.nominal_bitrate().unwrap_or(DEFAULT_BITRATE),
+            data_bitrate: config.data_bitrate(),
+            timing: config.timing,
+            own_messages: config.receive_own_messages,
+            listen_only: options.bool("listen_only")?.unwrap_or(false) || passive,
+            library: library_option(options),
+        })
+    }
+
+    /// Refuses what adapters can't do. `what` is the subject of a sentence.
+    pub(crate) fn refuse(
+        &self,
+        what: &str,
+        fd: bool,
+        timing: bool,
+        listen_only: bool,
+    ) -> Result<()> {
+        let missing = if fd && self.fd {
+            "CAN FD"
+        } else if timing && self.timing.is_some() {
+            "a `timing`, only bitrates"
+        } else if listen_only && self.listen_only {
+            "a listen-only mode"
+        } else {
+            return Ok(());
+        };
+        let message = format!("{what} has no way to set {missing}");
+        Err(Error::new(ErrorKind::Unsupported, message))
+    }
+
+    pub(crate) fn info(
+        &self,
+        interface: &'static str,
+        channel: impl Into<String>,
+        capabilities: Capabilities,
+    ) -> BusInfo {
+        let protocol = if self.fd {
+            Protocol::Fd
+        } else {
+            Protocol::Classic
+        };
+        let mut info = BusInfo::new(interface, channel, protocol)
+            .with_bitrate(self.bitrate)
+            .with_capabilities(capabilities);
+        info.capabilities.set(Capabilities::FD, self.fd);
+        if self.fd {
+            info.data_bitrate = Some(self.data_bitrate.unwrap_or(self.bitrate));
+        }
+        info
+    }
+}
+
+/// The bits whose conditions are true.
+pub(crate) fn flags<T: Copy + Default + BitOr<Output = T>>(all: &[(bool, T)]) -> T {
+    let set = all.iter().filter(|(on, _)| *on);
+    set.fold(T::default(), |flags, (_, bit)| flags | *bit)
+}
+
+/// A bitrate that has to be one of those in a list, and what the list has for it.
+pub(crate) fn listed<T: Copy>(rates: &[(u32, T)], bitrate: u32) -> Result<T> {
+    let found = rates.iter().find(|(rate, _)| *rate == bitrate);
+    found.map(|(_, value)| *value).ok_or_else(|| {
+        let rates: Vec<String> = rates.iter().map(|(rate, _)| rate.to_string()).collect();
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!(
+                "the adapter can't do {bitrate} bit/s, only {}",
+                rates.join(", ")
+            ),
+        )
+    })
+}
+
+/// What a backend does with its library. [`DriverBus`] does the rest.
+pub(crate) trait Driver: Send + Sync {
+    /// Whether `write` knows that the queue is full. If the library only says that it didn't
+    /// send, it can also be for good, so that sending without a timeout must give up too.
+    const KNOWS_WHY: bool = true;
+
+    /// Hands over a frame. `false` means that there was no room for it.
+    fn write(&self, frame: &Outgoing) -> Result<bool>;
+
+    /// See [`Receiver::recv`]. Messages without a channel get that of the bus.
+    fn read(&self, wait: Duration) -> Result<Reading>;
+
+    fn state(&self) -> Result<BusState> {
+        Ok(BusState::Active)
+    }
+
+    fn set_state(&self, state: BusState) -> Result<()> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            format!("the library can't change the state to {state:?}"),
+        ))
+    }
+
+    fn flush(&self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Whether the adapter now only lets through what the filters do.
+    fn filter(&self, filters: &[Filter]) -> Result<bool> {
+        let _ = filters;
+        Ok(false)
+    }
+
+    fn periodic(
+        &self,
+        frames: &[Frame],
+        period: Duration,
+        duration: Option<Duration>,
+    ) -> Result<Option<Box<dyn CyclicTask>>> {
+        let _ = (frames, period, duration);
+        Ok(None)
+    }
+}
+
+/// A bus on a [`Driver`].
+pub(crate) struct DriverBus<D> {
+    info: BusInfo,
+    listen_only: bool,
+    driver: D,
+    receiver: Receiver,
+    filters: SoftwareFilters,
+}
+
+impl<D: Driver> DriverBus<D> {
+    pub(crate) fn new(info: BusInfo, listen_only: bool, driver: D) -> Self {
+        Self {
+            info,
+            listen_only,
+            driver,
+            receiver: Receiver::default(),
+            filters: SoftwareFilters::new(),
+        }
+    }
+
+    fn read(&self, wait: Duration) -> Result<Reading> {
+        let channel = |msg: Message| match msg.channel {
+            Some(_) => msg,
+            None => msg.with_channel(self.info.channel.as_str()),
+        };
+        Ok(match self.driver.read(wait)? {
+            Reading::Message(msg) => Reading::Message(channel(msg)),
+            Reading::AfterLoss(msg) => Reading::AfterLoss(channel(msg)),
+            other => other,
+        })
+    }
+}
+
+impl<D: Driver> Bus for DriverBus<D> {
+    fn info(&self) -> &BusInfo {
+        &self.info
+    }
+
+    fn send(&self, frame: &Frame, timeout: Option<Duration>) -> Result<()> {
+        self.info.check_send(frame)?;
+        if self.listen_only {
+            return Err(listening_only());
+        }
+        let frame = Outgoing::new(frame);
+        let timeout = timeout.or((!D::KNOWS_WHY).then_some(UNKNOWN_REASON_LIMIT));
+        send(timeout, || self.driver.write(&frame))
+    }
+
+    fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
+        self.filters
+            .recv(timeout, |t| self.receiver.recv(t, |wait| self.read(wait)))
+    }
+
+    fn set_filters(&self, filters: &[Filter]) -> Result<()> {
+        let exact = self.driver.filter(filters)?;
+        self.filters.set(filters, exact);
+        Ok(())
+    }
+
+    fn state(&self) -> Result<BusState> {
+        Ok(match self.driver.state()? {
+            BusState::BusOff => BusState::BusOff,
+            _ if self.listen_only => BusState::ListenOnly,
+            state => state,
+        })
+    }
+
+    fn set_state(&self, state: BusState) -> Result<()> {
+        self.driver.set_state(state)
+    }
+
+    fn flush_tx(&self) -> Result<()> {
+        self.driver.flush()
+    }
+
+    fn send_periodic(
+        &self,
+        frames: &[Frame],
+        period: Duration,
+        duration: Option<Duration>,
+    ) -> Result<Option<Box<dyn CyclicTask>>> {
+        if self.listen_only {
+            return Err(listening_only());
+        }
+        for frame in frames {
+            self.info.check_send(frame)?;
+        }
+        self.driver.periodic(frames, period, duration)
     }
 }
 

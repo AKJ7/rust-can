@@ -90,6 +90,48 @@ const BUILTIN: &[Builtin] = &[
     Builtin::new("vector", crate::vector::open)
         .detecting(crate::vector::detect)
         .checking(crate::vector::check),
+    #[cfg(all(feature = "tosun", any(unix, windows)))]
+    Builtin::new("tosun", crate::tosun::open)
+        .detecting(crate::tosun::detect)
+        .checking(crate::tosun::check),
+    #[cfg(all(feature = "zlg", any(unix, windows)))]
+    Builtin::new("zlg", crate::zlg::open).checking(crate::zlg::check),
+    #[cfg(all(feature = "toomoss", any(unix, windows)))]
+    Builtin::new("toomoss", crate::toomoss::open)
+        .detecting(crate::toomoss::detect)
+        .checking(crate::toomoss::check),
+    #[cfg(all(feature = "iscan", any(unix, windows)))]
+    Builtin::new("iscan", crate::iscan::open).checking(crate::iscan::check),
+    #[cfg(all(feature = "neousys", any(unix, windows)))]
+    Builtin::new("neousys", crate::neousys::open)
+        .detecting(crate::neousys::detect)
+        .checking(crate::neousys::check),
+    #[cfg(all(feature = "usb2can", any(unix, windows)))]
+    Builtin::new("usb2can", crate::usb2can::open)
+        .detecting(crate::usb2can::detect)
+        .checking(crate::usb2can::check),
+    #[cfg(all(feature = "nican", any(unix, windows)))]
+    Builtin::new("nican", crate::nican::open).checking(crate::nican::check),
+    #[cfg(all(feature = "nixnet", any(unix, windows)))]
+    Builtin::new("nixnet", crate::nixnet::open)
+        .detecting(crate::nixnet::detect)
+        .checking(crate::nixnet::check),
+    #[cfg(all(feature = "systec", any(unix, windows)))]
+    Builtin::new("systec", crate::systec::open)
+        .detecting(crate::systec::detect)
+        .checking(crate::systec::check),
+    #[cfg(all(feature = "neovi", any(unix, windows)))]
+    Builtin::new("neovi", crate::neovi::open)
+        .detecting(crate::neovi::detect)
+        .checking(crate::neovi::check),
+    #[cfg(all(feature = "ixxat", any(unix, windows)))]
+    Builtin::new("ixxat", crate::ixxat::open)
+        .detecting(crate::ixxat::detect)
+        .checking(crate::ixxat::check),
+    #[cfg(all(feature = "etas", any(unix, windows)))]
+    Builtin::new("etas", crate::etas::open)
+        .detecting(crate::etas::detect)
+        .checking(crate::etas::check),
     #[cfg(all(feature = "j2534", any(unix, windows)))]
     Builtin::new("j2534", crate::passthru::j2534::open).detecting(crate::passthru::j2534::detect),
     #[cfg(all(feature = "rp1210", any(unix, windows)))]
@@ -159,11 +201,18 @@ pub(crate) const FEATURES: &[&str] = &[
     "canalystii",
     "canexplorer_remote",
     "cantact",
+    "etas",
     "gs_usb",
     "gvret",
+    "iscan",
+    "ixxat",
     "j2534",
     "kvaser",
     "kvaser_lin",
+    "neousys",
+    "neovi",
+    "nican",
+    "nixnet",
     "panda",
     "panda_udp",
     "pcan",
@@ -175,35 +224,22 @@ pub(crate) const FEATURES: &[&str] = &[
     "slcan",
     "socketcan",
     "socketcand",
+    "systec",
+    "toomoss",
+    "tosun",
     "tosun_lin",
     "udp_multicast",
+    "usb2can",
     "usbcan_analyzer",
     "vector",
     "vector_lin",
     "virtual",
+    "zlg",
 ];
 
 /// Interfaces of python-can and `CANExplorer` that have no backend here yet, so that
 /// opening one says so instead of calling the name unknown.
-const PLANNED: &[&str] = &[
-    "elm327",
-    "elm327_kline",
-    "elm327_vpw",
-    "etas",
-    "iscan",
-    "ixxat",
-    "j1708",
-    "kline_raw",
-    "neousys",
-    "neovi",
-    "nican",
-    "nixnet",
-    "systec",
-    "toomoss",
-    "tosun",
-    "usb2can",
-    "zlg",
-];
+const PLANNED: &[&str] = &["elm327", "elm327_kline", "elm327_vpw", "j1708", "kline_raw"];
 
 static REGISTERED: RwLock<BTreeMap<String, Arc<OpenFn>>> = RwLock::new(BTreeMap::new());
 
@@ -364,7 +400,7 @@ mod tests {
             assert_eq!(err.kind(), ErrorKind::Unavailable);
             err.message().to_owned()
         };
-        assert!(message("ixxat").contains("no backend for it yet"));
+        assert!(message("elm327").contains("no backend for it yet"));
         assert!(message("nonsense").contains("unknown interface `nonsense`"));
         #[cfg(not(feature = "virtual"))]
         assert_eq!(

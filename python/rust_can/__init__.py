@@ -19,6 +19,8 @@ from .io import (
     CSVWriter,
     Logger,
     LogReader,
+    MF4Reader,
+    MF4Writer,
     TRCReader,
     TRCWriter,
 )
@@ -35,6 +37,8 @@ __all__ = [
     "LogReader",
     "Logger",
     "RustBus",
+    "MF4Reader",
+    "MF4Writer",
     "TRCReader",
     "TRCWriter",
 ]

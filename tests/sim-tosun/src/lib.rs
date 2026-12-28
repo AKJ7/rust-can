@@ -1,7 +1,8 @@
 //! A simulated TOSUN `libTSCAN`, written from what `CANExplorer` took from TOSUN's Python
 //! binding of it.
 //!
-//! It has two devices, `SIM0` and `SIM1`, with four LIN channels each, all on one cable.
+//! It has two devices, `SIM0` and `SIM1`, with four CAN FD and four LIN channels each. All
+//! CAN channels are on one cable, and all LIN channels on another.
 //! Functions that start with `sim_` are for tests; the real library has nothing like them.
 //!
 //! Structs are read and written as bytes at their documented offsets, so that a wrong
@@ -20,7 +21,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use canbus_core::lin::{Checksum, LinError, LinErrorKind, LinEvent, LinFrame, LinId};
+use canbus_core::{ErrorClass, ErrorFrame, Frame, Protocol};
 use sim_core::lin::{LinNode, LinReceived};
+use sim_core::raw::Raw;
+use sim_core::{Port, PortConfig, Received};
+
+sim_core::controls!();
 
 const OK: i32 = 0;
 const NOT_FOUND: i32 = 2;
@@ -39,6 +45,8 @@ struct Driver {
     initialized: u32,
     /// The channels in use, by the device's handle.
     connected: BTreeMap<usize, BTreeMap<i32, Channel>>,
+    /// The CAN channels in use, by the device's handle and their number.
+    can: BTreeMap<(usize, i32), Port>,
     /// What answers without being a channel.
     slave: Option<LinNode>,
 }
@@ -109,13 +117,19 @@ pub unsafe extern "system" fn tscan_connect(serial: *const c_char, handle: *mut 
         return 5;
     }
     driver.get().connected.insert(new, BTreeMap::new());
+    CONTROLS.add("open", 1);
     OK
 }
 
 /// Disconnects a device, for everyone.
 #[unsafe(no_mangle)]
 pub extern "system" fn tscan_disconnect_by_handle(handle: usize) -> i32 {
-    let removed = driver().get().connected.remove(&handle);
+    let mut driver = driver();
+    driver.get().can.retain(|(device, _), _| *device != handle);
+    let removed = driver.get().connected.remove(&handle);
+    if removed.is_some() {
+        CONTROLS.add("open", -1);
+    }
     removed.map_or(NOT_CONNECTED, |_| OK)
 }
 
@@ -147,6 +161,194 @@ pub unsafe extern "system" fn tscan_get_device_info(
         serial.write(text.as_ptr());
     }
     OK
+}
+
+/// How many CAN channels a device has, and whether they have CAN FD. `SIM1` doesn't.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn tscan_get_can_channel_count(
+    handle: usize,
+    count: *mut i32,
+    fd: *mut bool,
+) -> i32 {
+    if !driver().get().connected.contains_key(&handle) {
+        return NOT_CONNECTED;
+    }
+    // SAFETY: the caller passes room for both.
+    unsafe {
+        count.write(4);
+        fd.write(handle == 100);
+    }
+    OK
+}
+
+fn open_can(handle: usize, channel: i32, protocol: Protocol) -> i32 {
+    let mut driver = driver();
+    if !driver.get().connected.contains_key(&handle) {
+        return NOT_CONNECTED;
+    }
+    let config = PortConfig {
+        protocol,
+        queue_size: 1024,
+        echo: true,
+        node: None,
+    };
+    let (0..4, Ok(port)) = (channel, Port::open("can", config)) else {
+        return WRONG_PARAMETER;
+    };
+    driver.get().can.insert((handle, channel), port);
+    OK
+}
+
+/// Starts a channel with classic CAN.
+#[unsafe(no_mangle)]
+pub extern "system" fn tscan_config_can_by_baudrate(
+    handle: usize,
+    channel: i32,
+    kbaud: f64,
+    termination: bool,
+) -> i32 {
+    #[allow(clippy::cast_possible_truncation)] // it is a small whole number
+    CONTROLS.set("kbaud", kbaud as i64);
+    CONTROLS.set("termination", termination);
+    open_can(handle, channel, Protocol::Classic)
+}
+
+/// Starts a channel with CAN (0), ISO CAN FD (1) or the older CAN FD (2), and in normal mode
+/// (0) or without acknowledging (1).
+#[unsafe(no_mangle)]
+pub extern "system" fn tscan_config_canfd_by_baudrate(
+    handle: usize,
+    channel: i32,
+    kbaud: f64,
+    data_kbaud: f64,
+    controller: i32,
+    mode: i32,
+    termination: bool,
+) -> i32 {
+    #[allow(clippy::cast_possible_truncation)] // they are small whole numbers
+    for (name, value) in [("kbaud", kbaud), ("data_kbaud", data_kbaud)] {
+        CONTROLS.set(name, value as i64);
+    }
+    CONTROLS.set("termination", termination);
+    CONTROLS.set("controller", controller);
+    CONTROLS.set("listen_only", mode);
+    match (controller, mode) {
+        (0, 0 | 1) => open_can(handle, channel, Protocol::Classic),
+        (1 | 2, 0 | 1) if handle == 100 => open_can(handle, channel, Protocol::Fd),
+        _ => WRONG_PARAMETER,
+    }
+}
+
+/// Bytes 0 to 7 are the same in `TLIBCAN` and `TLIBCANFD`.
+fn send_can(handle: usize, f: &[u8], fd_properties: u8, data: &[u8]) -> i32 {
+    // The first bit says that it is to be sent.
+    if f[1] & 1 == 0 || f[2] > 15 {
+        return WRONG_PARAMETER;
+    }
+    let frame = Raw {
+        id: u32::from_ne_bytes(f[4..8].try_into().unwrap()),
+        extended: f[1] & 4 != 0,
+        remote: f[1] & 2 != 0,
+        fd: fd_properties & 1 != 0,
+        brs: fd_properties & 2 != 0,
+        esi: fd_properties & 4 != 0,
+        dlc: f[2],
+    }
+    .frame(data);
+    let mut driver = driver();
+    match (driver.get().can.get(&(handle, f[0].into())), frame) {
+        (Some(port), Some(frame)) if port.send(&frame).is_ok() => OK,
+        _ => WRONG_PARAMETER,
+    }
+}
+
+/// Sends a `TLIBCAN`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn tscan_transmit_can_async(
+    handle: usize,
+    frame: *const [u8; 24],
+) -> i32 {
+    // SAFETY: the caller passes that many bytes.
+    let f = unsafe { frame.read_unaligned() };
+    send_can(handle, &f, 0, &f[16..])
+}
+
+/// Sends a `TLIBCANFD`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn tscan_transmit_canfd_async(
+    handle: usize,
+    frame: *const [u8; 80],
+) -> i32 {
+    // SAFETY: the caller passes that many bytes.
+    let f = unsafe { frame.read_unaligned() };
+    send_can(handle, &f, f[3], &f[16..])
+}
+
+/// Takes up to `count` messages from a CAN channel's queue.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn tsfifo_receive_canfd_msgs(
+    handle: usize,
+    buffer: *mut [u8; 80],
+    count: *mut i32,
+    channel: i32,
+    own: i32,
+) -> i32 {
+    if CONTROLS.unplugged() {
+        return NOT_CONNECTED;
+    }
+    let mut driver = driver();
+    let Some(port) = driver.get().can.get(&(handle, channel)) else {
+        return WRONG_PARAMETER;
+    };
+    // SAFETY: the caller passes a number.
+    let room = usize::try_from(unsafe { count.read() }).unwrap_or(0);
+    let mut n = 0;
+    while n < room {
+        let Some(received) = port.read() else {
+            break;
+        };
+        if received.own && own == 0 {
+            continue;
+        }
+        // SAFETY: there is room for more than `n`.
+        unsafe {
+            buffer
+                .add(n)
+                .write_unaligned(can_message(&received, channel));
+        };
+        n += 1;
+    }
+    // SAFETY: as above.
+    unsafe { count.write(i32::try_from(n).unwrap()) };
+    OK
+}
+
+fn can_message(received: &Received, channel: i32) -> [u8; 80] {
+    let mut m = [0; 80];
+    m[0] = u8::try_from(channel).unwrap();
+    m[1] = received.own.into();
+    if let Some(raw) = Raw::new(&received.frame) {
+        m[1] |= u8::from(raw.remote) << 1 | u8::from(raw.extended) << 2;
+        m[2] = raw.dlc;
+        m[3] = u8::from(raw.fd) | u8::from(raw.brs) << 1 | u8::from(raw.esi) << 2;
+        m[4..8].copy_from_slice(&raw.id.to_ne_bytes());
+        let data = received.frame.data();
+        m[16..16 + data.len()].copy_from_slice(data);
+    } else {
+        m[1] |= 0x80;
+    }
+    let time = received.time.duration_since(UNIX_EPOCH).unwrap();
+    let time = u64::try_from(time.as_micros()).unwrap();
+    m[8..16].copy_from_slice(&time.to_ne_bytes());
+    m
+}
+
+/// Lets every CAN channel see an error.
+#[unsafe(no_mangle)]
+pub extern "system" fn sim_can_error() {
+    for port in driver().get().can.values() {
+        port.inject(Frame::from(ErrorFrame::new(ErrorClass::BUS_ERROR)));
+    }
 }
 
 /// How many LIN channels a device has.

@@ -1,6 +1,6 @@
 [package]
 name = "sim-tosun"
-description = "A simulated TOSUN libTSCAN library, to test the tosun_lin backend"
+description = "A simulated TOSUN libTSCAN library, to test the tosun and tosun_lin backends"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,7 +16,7 @@ canbus-core.workspace = true
 sim-core = { path = "../sim-core" }
 
 [dev-dependencies]
-canbus = { workspace = true, features = ["tosun_lin", "conformance"] }
+canbus = { workspace = true, features = ["tosun", "tosun_lin", "conformance", "tokio"] }
 
 [lints]
 workspace = true

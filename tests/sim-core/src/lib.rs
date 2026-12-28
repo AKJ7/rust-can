@@ -14,9 +14,12 @@ use std::time::{Duration, SystemTime};
 
 use canbus_core::{ErrorClass, ErrorFrame, Frame, Protocol, ProtocolViolation};
 
+mod controls;
 mod event;
+pub use controls::Controls;
 pub use event::Event;
 pub mod lin;
+pub mod raw;
 pub mod testing;
 
 /// How to open a [`Port`].
@@ -236,6 +239,11 @@ impl Port {
     #[cfg(windows)]
     pub fn set_program_event(&self, handle: isize) {
         lock(&self.shared.state).program_event = handle;
+    }
+
+    /// Whether no received frame is waiting.
+    pub fn is_empty(&self) -> bool {
+        lock(&self.shared.state).queue.is_empty()
     }
 
     /// Whether frames were lost since the last call because the queue was full.

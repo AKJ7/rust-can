@@ -1,0 +1,22 @@
+[package]
+name = "sim-usb2can"
+description = "A simulated USB2CAN library, to test the usb2can backend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# The rlib only makes cargo build the library before this package's tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+canbus-core.workspace = true
+sim-core = { path = "../sim-core" }
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["usb2can", "conformance", "tokio"] }
+
+[lints]
+workspace = true

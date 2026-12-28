@@ -16,12 +16,14 @@ use canbus_io::{
 };
 use proptest::prelude::*;
 
-const FORMATS: [Format; 5] = [
+const FORMATS: &[Format] = &[
     Format::Asc,
     Format::Blf,
     Format::Candump,
     Format::Trc,
     Format::Csv,
+    #[cfg(feature = "mf4")]
+    Format::Mf4,
 ];
 /// When the messages of python-can's files start, in microseconds.
 const START: u64 = 1_700_000_000_125_000;
@@ -205,6 +207,19 @@ fn files_of_python_can() {
         }
     }
     assert_eq!(file("csv"), plain);
+    #[cfg(feature = "sqlite")]
+    assert_eq!(file("db"), plain);
+
+    #[cfg(feature = "mf4")]
+    {
+        let mut mf4 = file("mf4");
+        for msg in &mut mf4 {
+            // Calculated with floating-point numbers too.
+            let nanos = (msg.timestamp.as_nanos() + 500) / 1000 * 1000;
+            msg.timestamp = Timestamp::from_nanos(nanos, TimestampSource::Unknown);
+        }
+        assert_eq!(mf4, python_can_messages());
+    }
 }
 
 #[test]
@@ -444,7 +459,7 @@ fn malformed_lines_are_skipped() {
 #[test]
 fn what_formats_can_not_hold() {
     let xl = at(START, XlFrame::new(1, &[1, 2]).unwrap().into());
-    for format in FORMATS {
+    for &format in FORMATS {
         let mut writer = LogWriter::new(format, io::sink(), WriteOptions::new()).unwrap();
         assert_eq!(
             writer.write(&xl).unwrap_err().kind(),
@@ -493,7 +508,7 @@ fn files_by_extension() {
     assert_eq!(kind("a.txt"), ErrorKind::Operation);
     std::fs::write(dir.path("a.txt"), "").unwrap();
     assert_eq!(kind("a.txt"), ErrorKind::Unsupported);
-    for name in ["a", "a.gz", "a.mf4", ".asc"] {
+    for name in ["a", "a.gz", "a.mdf", ".asc"] {
         assert_eq!(kind(name), ErrorKind::InvalidInput, "{name}");
     }
     // A damaged file ends with an error rather than as if it were complete.
@@ -662,7 +677,7 @@ proptest! {
     /// What was written is read back, and written again the same.
     #[test]
     fn round_trips(messages in any_messages()) {
-        for format in FORMATS {
+        for &format in FORMATS {
             let file = write(format, &messages);
             let (back, skipped) = parse(format, file.clone());
             prop_assert_eq!(skipped, 0);
@@ -715,13 +730,13 @@ proptest! {
         messages in any_messages(),
         damage in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..30),
     ) {
-        for format in FORMATS {
+        for &format in FORMATS {
             let mut bytes = write(format, &messages);
             for (index, byte) in &damage {
                 let index = index.index(bytes.len());
                 bytes[index] = *byte;
             }
-            // The start of a BLF file is read at once.
+            // The start of a BLF or MF4 file is read at once.
             if let Ok(reader) = LogReader::new(format, io::Cursor::new(bytes)) {
                 reader.for_each(drop);
             }
@@ -730,7 +745,7 @@ proptest! {
 
     #[test]
     fn any_words(words in prop::collection::vec("[-+0-9a-fxX.#_():;=$,]{0,12}|[A-Za-z]{1,8}|Rx|CANFD|\n| ", 0..100)) {
-        for format in FORMATS.into_iter().filter(|f| *f != Format::Blf) {
+        for format in FORMATS.iter().copied().filter(|f| !matches!(f, Format::Blf | Format::Mf4)) {
             for header in ["", ";$FILEVERSION=2.1\n;$COLUMNS=N,O,T,B,I,d,R,L,D\n", ";$FILEVERSION=1.3\n"] {
                 let text = header.to_owned() + &words.join(" ");
                 LogReader::new(format, io::Cursor::new(text)).unwrap().for_each(drop);

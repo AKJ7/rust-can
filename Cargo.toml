@@ -8,15 +8,27 @@ members = [
     "crates/canbus-io",
     "tests/sim-core",
     "tests/sim-demo",
+    "tests/sim-etas",
+    "tests/sim-iscan",
+    "tests/sim-ixxat",
+    "tests/sim-ixxat2",
     "tests/sim-j2534",
     "tests/sim-kvaser",
     "tests/sim-kvaser-lin",
+    "tests/sim-neousys",
+    "tests/sim-neovi",
+    "tests/sim-nican",
+    "tests/sim-nixnet",
     "tests/sim-pcan",
     "tests/sim-plin",
     "tests/sim-rp1210",
+    "tests/sim-systec",
+    "tests/sim-toomoss",
     "tests/sim-tosun",
+    "tests/sim-usb2can",
     "tests/sim-vector",
     "tests/sim-vector-lin",
+    "tests/sim-zlg",
 ]
 
 [workspace.package]
@@ -47,6 +59,8 @@ proptest = "1"
 # 0.30 needs Rust 1.86
 ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
 log = "0.4"
+# With its own SQLite
+rusqlite = { version = "0.37", default-features = false, features = ["bundled"] }
 serde_json = "1"
 # USB without libusb
 nusb = "0.2.4"

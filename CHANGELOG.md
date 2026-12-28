@@ -13,6 +13,23 @@ Nothing here has been tested on a real adapter or with a vendor's driver.
   - `rp1210`: TMC RP1210.
   - The new crate `rust-can-bridge32` runs 32-bit drivers for 64-bit programs. Its protocol
     for J2534 is that of CANExplorer's bridge.
+- **More vendors' adapters:** twelve backends, tested only against simulated libraries.
+  - `tosun`: TOSUN, through libTSCAN, with CAN FD.
+  - `zlg`: ZLG, through zlgcan, with CAN FD. Windows only.
+  - `toomoss`: Toomoss, through the USB2XXX library, with CAN FD.
+  - `ixxat`: HMS's Ixxat, through the VCI, with CAN FD. The adapter can send periodically by
+    itself. Windows only.
+  - `etas`: ETAS, through BOA, with CAN FD. Windows only.
+  - `nixnet`, `nican`: National Instruments, through NI-XNET, with CAN FD, and the older
+    NI-CAN, which is for 32-bit Windows programs.
+  - `neovi`: Intrepid, through icsneo40 or libicsneo, with CAN FD.
+  - `systec`: SYS TEC's USB-CANmodul. Windows only.
+  - `iscan`: Thorsis's isCAN. Windows only.
+  - `neousys`: the CAN ports of Neousys's computers.
+  - `usb2can`: 8devices' USB2CAN, for 32-bit Windows programs.
+- **MF4 files** (`mf4` feature of `rust-can-io`): reads and writes the bus logging part of
+  ASAM MDF 4, compressed or not. A file that wasn't finished can still be read.
+- **SQLite files** (`sqlite` feature): python-can's databases.
 - **LIN:** `canbus::lin` has the `LinBus` trait, with headers, responses, checksums and
   errors as they are, and `Schedule`, which sends from a thread. `LinAsCan` shows LIN as CAN
   frames, as Linux's `sllin` driver does, and `canbus::open` uses it.

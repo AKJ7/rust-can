@@ -5,7 +5,9 @@ set -eu
 cd "$(dirname "$0")/.."
 
 export RUSTFLAGS="${RUSTFLAGS:--D warnings}"
-for features in "" virtual socketcan socketcand pcan kvaser vector j2534 rp1210 j2534,rp1210 \
+for features in "" virtual socketcan socketcand pcan kvaser vector \
+    tosun tosun,tosun_lin zlg toomoss ixxat etas nixnet nican neovi systec iscan neousys usb2can \
+    j2534 rp1210 j2534,rp1210 \
     lin lin,socketcan plin kvaser_lin vector_lin tosun_lin kvaser,kvaser_lin vector,vector_lin slcan serial robotell \
     seeedstudio usbcan_analyzer gvret gs_usb cantact canalystii panda usb udp_multicast \
     canexplorer_remote canexplorer_remote,tls tls panda_udp ffi tokio futures conformance \
@@ -13,7 +15,7 @@ for features in "" virtual socketcan socketcand pcan kvaser vector j2534 rp1210 
     echo "features: ${features:-none}"
     cargo check --quiet --locked -p rust-can --no-default-features --features "$features" "$@"
 done
-for features in "" gz blf; do
+for features in "" gz blf mf4 sqlite; do
     echo "rust-can-io features: ${features:-none}"
     cargo check --quiet --locked -p rust-can-io --no-default-features --features "$features" "$@"
 done

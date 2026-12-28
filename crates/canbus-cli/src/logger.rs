@@ -25,7 +25,7 @@ pub(crate) struct Args {
     #[arg(long, value_name = "SECONDS", value_parser = seconds, requires = "file_name")]
     file_time: Option<Duration>,
 
-    /// How much to compress BLF and .gz files, from 0 (not) to 9 (slowly)
+    /// How much to compress BLF, MF4 and .gz files, from 0 (not) to 9 (slowly)
     #[arg(long, alias = "compression_level", value_name = "LEVEL", value_parser = clap::value_parser!(u32).range(0..=9))]
     compression_level: Option<u32>,
 

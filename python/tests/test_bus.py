@@ -192,7 +192,7 @@ def test_other_threads_run_while_receiving():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="signals work differently")
-def test_ctrl_c_ends_receiving():
+def test_ctrl_c_ends_receiving(tmp_path):
     code = """if True:
         import can
         with can.Bus("ctrl-c", interface="rust_virtual") as bus:
@@ -203,7 +203,7 @@ def test_ctrl_c_ends_receiving():
                 print("interrupted")
     """
     process = subprocess.Popen(
-        [sys.executable, "-c", code], stdout=subprocess.PIPE, text=True
+        [sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, cwd=tmp_path
     )
     assert process.stdout.readline() == "ready\n"
     process.send_signal(signal.SIGINT)
@@ -225,6 +225,8 @@ def test_warnings_are_logged(caplog):
     assert "nonsense" in caplog.text
 
 
-def test_a_bus_that_was_not_closed():
+def test_a_bus_that_was_not_closed(tmp_path):
+    # Elsewhere, so that Python doesn't find the source here instead of the package.
     code = "import can; can.Bus('x', interface='rust_virtual')"
-    assert subprocess.run([sys.executable, "-c", code], timeout=30).returncode == 0
+    process = subprocess.run([sys.executable, "-c", code], timeout=30, cwd=tmp_path)
+    assert process.returncode == 0

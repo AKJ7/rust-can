@@ -18,12 +18,14 @@ path = "src/main.rs"
 [dependencies]
 # Every backend, as people who install this can't choose any later.
 canbus = { workspace = true, features = [
-    "virtual", "socketcan", "socketcand", "pcan", "kvaser", "vector", "j2534", "rp1210", "plin",
+    "virtual", "socketcan", "socketcand", "pcan", "kvaser", "vector",
+    "tosun", "zlg", "toomoss", "ixxat", "etas", "nixnet", "nican", "neovi", "systec", "iscan",
+    "neousys", "usb2can", "j2534", "rp1210", "plin",
     "kvaser_lin", "vector_lin", "tosun_lin", "slcan", "serial", "robotell", "seeedstudio",
     "usbcan_analyzer", "gvret", "gs_usb", "cantact", "canalystii", "panda",
     "udp_multicast", "canexplorer_remote", "tls", "panda_udp",
 ] }
-canbus-io = { workspace = true, features = ["blf", "gz"] }
+canbus-io = { workspace = true, features = ["blf", "gz", "mf4", "sqlite"] }
 clap.workspace = true
 clap_complete.workspace = true
 ctrlc.workspace = true

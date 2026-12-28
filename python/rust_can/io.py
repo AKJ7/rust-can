@@ -99,6 +99,15 @@ class CSVReader(_Reader):
     _format = "csv"
 
 
+class MF4Reader(_Reader):
+    """Reads the CAN frames in ASAM MDF 4 files, without asammdf.
+
+    A Python file instead of a path is read into memory.
+    """
+
+    _format = "mf4"
+
+
 class TRCReader(_Reader):
     """Reads PEAK's trace files."""
 
@@ -124,7 +133,7 @@ class _Writer(BinaryIOMessageWriter):
         :param channel: the channel of messages that have none. Its number in the file for
             the formats that have those, which count from 1.
         :param append: whether to add to a file. Only for candump's format.
-        :param compression_level: how much to compress BLF files, from 0 to 9, or -1 for the
+        :param compression_level: how much to compress BLF and MF4 files, from 0 to 9, or -1 for the
             default.
         """
         if append and self._format != "log":
@@ -205,6 +214,32 @@ class CSVWriter(_Writer):
     _format = "csv"
 
 
+class MF4Writer(_Writer):
+    """Writes ASAM MDF 4 files, without asammdf.
+
+    A Python file instead of a path stays marked as unfinished, which readers understand.
+    """
+
+    _format = "mf4"
+
+    def __init__(
+        self,
+        file: _File,
+        database: str | os.PathLike[str] | None = None,
+        compression_level: int = -1,
+        **kwargs: Any,
+    ) -> None:
+        """
+        :param file: a path, or a file that is open for writing in binary mode.
+        :param database: must be `None`, as databases can't be attached here.
+        :param compression_level: how much to compress, from 0 to 9, or -1 for the default.
+            python-can has only the levels 0 to 2.
+        """
+        if database is not None:
+            raise NotImplementedError("MF4 files can't have a database attached here")
+        super().__init__(file, compression_level=compression_level, **kwargs)
+
+
 class TRCWriter(_Writer):
     """Writes PEAK's trace files."""
 
@@ -216,6 +251,7 @@ _READERS: dict[str, type[_Reader]] = {
     ".blf": BLFReader,
     ".csv": CSVReader,
     ".log": CanutilsLogReader,
+    ".mf4": MF4Reader,
     ".trc": TRCReader,
 }
 _WRITERS: dict[str, type[_Writer]] = {
@@ -223,6 +259,7 @@ _WRITERS: dict[str, type[_Writer]] = {
     ".blf": BLFWriter,
     ".csv": CSVWriter,
     ".log": CanutilsLogWriter,
+    ".mf4": MF4Writer,
     ".trc": TRCWriter,
 }
 

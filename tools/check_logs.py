@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks that rust-can-io and python-can read each other's log files.
 
-    check_logs.py check                 needs python-can and cargo
+    check_logs.py check                 needs python-can, asammdf and cargo
     check_logs.py generate DIRECTORY    write the files crates/canbus-io/tests/data has
 
 `check` lets python-can write a file in each format, converts it with rust-can-io to
@@ -20,7 +20,9 @@ import can
 
 # At a whole millisecond, as python-can's ASC files cut off the rest.
 START = 1_700_000_000.125
-EXTENSIONS = ("asc", "blf", "log", "csv", "trc")
+EXTENSIONS = ("asc", "blf", "log", "csv", "trc", "mf4", "db")
+# They have no CAN FD, and python-can fills no frames up.
+PLAIN = ("csv", "db")
 
 
 def messages() -> list[can.Message]:
@@ -79,7 +81,7 @@ def describe(msg: can.Message, extension: str) -> tuple:
         msg.is_remote_frame,
         bytes(msg.data),
     )
-    if extension == "csv":
+    if extension in PLAIN:
         return result
     channel = msg.channel
     if isinstance(channel, str):
@@ -102,6 +104,8 @@ def write(path: pathlib.Path) -> None:
         "log": can.CanutilsLogWriter,
         "csv": can.CSVWriter,
         "trc": can.TRCWriter,
+        "mf4": can.MF4Writer,
+        "db": can.SqliteWriter,
     }[extension](path)
     with writer:
         for msg in messages():
@@ -134,6 +138,7 @@ def compare(what: str, got: list[tuple], wanted: list[tuple]) -> bool:
 def check() -> bool:
     root = pathlib.Path(__file__).parent.parent
     build = ["cargo", "build", "--quiet", "-p", "rust-can-io", "--example", "convert"]
+    build += ["--all-features"]
     subprocess.run(build, cwd=root, check=True)
     metadata = subprocess.run(
         ["cargo", "metadata", "--no-deps", "--format-version=1"],
@@ -160,11 +165,10 @@ def check() -> bool:
                 for m in messages()
                 if python_writes(m, extension)
             ]
-            if extension == "csv":
-                # It has no CAN FD, and python-can fills no frames up.
+            if extension in PLAIN:
                 wanted = [w for w in wanted if w[1] != 0x222]
             got = [describe(m, extension) for m in read(converted)]
-            if extension == "csv":
+            if extension in PLAIN:
                 got = [g for g in got if g[1] != 0x222]
             ok &= compare(f"{extension} from python-can", got, wanted)
 

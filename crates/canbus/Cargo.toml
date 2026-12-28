@@ -31,6 +31,30 @@ pcan = ["ffi"]
 kvaser = ["ffi"]
 # Vector adapters, through the XL Driver Library (canbus::vector). Windows only
 vector = ["ffi"]
+# TOSUN's, through libTSCAN (canbus::tosun)
+tosun = ["ffi"]
+# ZLG's, through zlgcan (canbus::zlg). Windows only
+zlg = ["ffi"]
+# Toomoss's USB2XXX adapters (canbus::toomoss)
+toomoss = ["ffi"]
+# HMS's Ixxat adapters, through the VCI (canbus::ixxat). Windows only
+ixxat = ["ffi"]
+# ETAS's, through BOA (canbus::etas). Windows only
+etas = ["ffi"]
+# National Instruments', through NI-XNET (canbus::nixnet),
+nixnet = ["ffi"]
+# or the older NI-CAN (canbus::nican). Windows only
+nican = ["ffi"]
+# Intrepid's, through icsneo40 (canbus::neovi)
+neovi = ["ffi"]
+# SYS TEC's USB-CANmodul (canbus::systec). Windows only
+systec = ["ffi"]
+# Thorsis's isCAN (canbus::iscan). Windows only
+iscan = ["ffi"]
+# The CAN ports of Neousys's computers (canbus::neousys)
+neousys = ["ffi"]
+# 8devices' USB2CAN, through its CANAL library (canbus::usb2can). Windows only
+usb2can = ["ffi", "usb"]
 # Vehicle diagnostic adapters with a SAE J2534 driver (canbus::passthru::j2534),
 j2534 = ["ffi", "windows-sys?/Win32_System_Registry"]
 # or a TMC RP1210 one (canbus::passthru::rp1210)

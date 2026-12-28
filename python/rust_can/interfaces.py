@@ -21,6 +21,12 @@ class RustCantactBus(RustBus):
     _name = "cantact"
 
 
+class RustEtasBus(RustBus):
+    """The interface `rust_etas`."""
+
+    _name = "etas"
+
+
 class RustGsUsbBus(RustBus):
     """The interface `rust_gs_usb`."""
 
@@ -31,6 +37,18 @@ class RustGvretBus(RustBus):
     """The interface `rust_gvret`."""
 
     _name = "gvret"
+
+
+class RustIsCANBus(RustBus):
+    """The interface `rust_iscan`."""
+
+    _name = "iscan"
+
+
+class RustIXXATBus(RustBus):
+    """The interface `rust_ixxat`."""
+
+    _name = "ixxat"
 
 
 class RustJ2534Bus(RustBus):
@@ -49,6 +67,30 @@ class RustKvaserLinBus(RustBus):
     """The interface `rust_kvaser_lin`."""
 
     _name = "kvaser_lin"
+
+
+class RustNeousysBus(RustBus):
+    """The interface `rust_neousys`."""
+
+    _name = "neousys"
+
+
+class RustNeoViBus(RustBus):
+    """The interface `rust_neovi`."""
+
+    _name = "neovi"
+
+
+class RustNiCanBus(RustBus):
+    """The interface `rust_nican`."""
+
+    _name = "nican"
+
+
+class RustNiXNETBus(RustBus):
+    """The interface `rust_nixnet`."""
+
+    _name = "nixnet"
 
 
 class RustPandaBus(RustBus):
@@ -117,6 +159,24 @@ class RustSocketcandBus(RustBus):
     _name = "socketcand"
 
 
+class RustSystecBus(RustBus):
+    """The interface `rust_systec`."""
+
+    _name = "systec"
+
+
+class RustToomossBus(RustBus):
+    """The interface `rust_toomoss`."""
+
+    _name = "toomoss"
+
+
+class RustTosunBus(RustBus):
+    """The interface `rust_tosun`."""
+
+    _name = "tosun"
+
+
 class RustTosunLinBus(RustBus):
     """The interface `rust_tosun_lin`."""
 
@@ -127,6 +187,12 @@ class RustUdpMulticastBus(RustBus):
     """The interface `rust_udp_multicast`."""
 
     _name = "udp_multicast"
+
+
+class RustUsb2canBus(RustBus):
+    """The interface `rust_usb2can`."""
+
+    _name = "usb2can"
 
 
 class RustUsbCanAnalyzerBus(RustBus):
@@ -151,3 +217,9 @@ class RustVirtualBus(RustBus):
     """The interface `rust_virtual`."""
 
     _name = "virtual"
+
+
+class RustZLGBus(RustBus):
+    """The interface `rust_zlg`."""
+
+    _name = "zlg"

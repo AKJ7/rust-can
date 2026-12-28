@@ -73,6 +73,14 @@ impl std::fmt::Debug for Source {
     }
 }
 
+/// The serial numbers of the connected devices, for backends whose libraries can't
+/// list them.
+#[cfg(feature = "usb2can")]
+pub(crate) fn serial_numbers(interface: &str, ids: &[(u16, u16)]) -> Result<Vec<String>> {
+    let found = list(interface, ids)?.into_iter().map(|found| found.serial);
+    Ok(found.filter(|serial| !serial.is_empty()).collect())
+}
+
 /// Every device with one of these vendor and product IDs.
 pub(super) fn list(interface: &str, ids: &[(u16, u16)]) -> Result<Vec<Found>> {
     let devices = nusb::list_devices().wait().map_err(|e| {
