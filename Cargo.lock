@@ -1127,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-util",
  "libc",
@@ -1149,7 +1149,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1165,7 +1165,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bitflags 2.13.2",
  "embedded-can",
@@ -1174,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-io"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "chrono",
@@ -1427,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "sim-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rust-can-core",
  "windows-sys 0.61.2",
@@ -1435,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "sim-demo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "sim-kvaser"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1454,7 +1454,7 @@ dependencies = [
 
 [[package]]
 name = "sim-pcan"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1463,7 +1463,7 @@ dependencies = [
 
 [[package]]
 name = "sim-vector"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rust-can",
  "rust-can-core",

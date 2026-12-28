@@ -31,7 +31,7 @@ fn exit_codes() {
 
     let output = can(&["logger", "-i", "virtual", "--duration", "0.1"]);
     assert_eq!(output.status.code(), Some(0));
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout, [0; 0]);
 
     // Its standard output is no terminal here.
     let output = can(&["viewer", "-i", "virtual"]);

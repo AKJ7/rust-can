@@ -117,8 +117,12 @@ fn everything_is_checked() {
     }
 }
 
+/// As Linux has them, with names that Windows doesn't allow.
+#[cfg(unix)]
 #[test]
 fn network_interfaces_are_found() {
+    use std::os::unix::fs::symlink;
+
     let root = std::env::temp_dir().join(format!("canbus-detect-{}", std::process::id()));
     let file = |path: &str, text: &str| {
         let path = root.join(path);
@@ -131,18 +135,13 @@ fn network_interfaces_are_found() {
     file("usb/1-2/product", "candleLight\n");
     file("usb/1-2/1-2:1.0/dummy", "");
     file("drivers/gs_usb/dummy", "");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::symlink;
-        symlink(root.join("usb/1-2/1-2:1.0"), root.join("net/can0/device")).unwrap();
-        let driver = root.join("usb/1-2/1-2:1.0/driver");
-        symlink(root.join("drivers/gs_usb"), driver).unwrap();
-    }
+    symlink(root.join("usb/1-2/1-2:1.0"), root.join("net/can0/device")).unwrap();
+    let driver = root.join("usb/1-2/1-2:1.0/driver");
+    symlink(root.join("drivers/gs_usb"), driver).unwrap();
     let found = network_interfaces_in(&root.join("net"));
     fs::remove_dir_all(&root).unwrap();
     let names: Vec<&str> = found.iter().map(|i| i.name.as_str()).collect();
     assert_eq!(names, ["can0", "vcan0"]);
-    #[cfg(unix)]
     assert_eq!(
         (&*found[0].driver, &*found[0].product),
         ("gs_usb", "candleLight")

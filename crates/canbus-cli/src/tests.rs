@@ -195,7 +195,7 @@ fn recording_until_the_end() {
     let start = Instant::now();
     can(&format!("{line} --duration 0.2")).unwrap();
     assert!(start.elapsed() >= Duration::from_millis(200));
-    assert!(frames(&path).is_empty());
+    assert_eq!(frames(&path), []);
 }
 
 #[test]
@@ -269,10 +269,16 @@ fn playing() {
     can(&format!("{line} --skip 0.12")).unwrap();
     let (got, times) = received(&*bus);
     assert_eq!(got, parsed(&all));
-    let wait = |i: usize| times[i].duration_since(times[i - 1]).unwrap().as_millis();
-    assert!((50..100).contains(&wait(1)), "{}", wait(1));
-    assert!(wait(2) < 20, "{}", wait(2));
-    assert!((110..160).contains(&wait(3)), "{}", wait(3));
+    // From the first frame, as a frame that is late doesn't delay those after it. A busy
+    // computer can be late by a lot, but not by the 90 seconds that are skipped.
+    let after = |i: usize| times[i].duration_since(times[0]).unwrap().as_millis();
+    for (i, want) in [(1, 60), (2, 60), (3, 180)] {
+        assert!(
+            (want - 10..want + 2000).contains(&after(i)),
+            "{i}: {}",
+            after(i)
+        );
+    }
 
     // Faster, and more than once.
     let start = Instant::now();

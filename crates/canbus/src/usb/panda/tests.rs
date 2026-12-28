@@ -92,7 +92,7 @@ impl Device for Sim {
     }
 
     fn control_out(&self, request: Request, data: &[u8]) -> io::Result<()> {
-        assert!(data.is_empty());
+        assert_eq!(*data, [0; 0]);
         let Request {
             request,
             value,
@@ -260,7 +260,7 @@ fn older_pandas_are_refused() {
         .open_device(&found(sim.clone()))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Unsupported);
-    assert!(sim.requested(0xDC).is_empty());
+    assert_eq!(sim.requested(0xDC), []);
 }
 
 #[test]

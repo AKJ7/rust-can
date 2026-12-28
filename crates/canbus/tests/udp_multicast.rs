@@ -2,7 +2,8 @@
 #![cfg(feature = "udp_multicast")]
 
 use std::env;
-use std::io::{BufRead as _, BufReader};
+use std::io::{self, BufRead as _, BufReader};
+use std::net::{Ipv4Addr, UdpSocket};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
@@ -51,11 +52,35 @@ impl Harness for Group {
     }
 }
 
-canbus::conformance_tests!(Group::new(GROUP, false));
+/// Whether a message to a group comes back, without this crate's code. python-can's tests
+/// ask the same.
+fn has_multicast() -> io::Result<bool> {
+    let group = Ipv4Addr::new(239, 74, 163, 2);
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    socket.set_read_timeout(SHORT)?;
+    socket.join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)?;
+    socket.send_to(b"probe", (group, socket.local_addr()?.port()))?;
+    let mut buffer = [0; 16];
+    let len = socket.recv(&mut buffer)?;
+    Ok(&buffer[..len] == b"probe")
+}
+
+/// Ends the test early on a Mac without multicast, as GitHub's are. Elsewhere it has to work.
+macro_rules! group {
+    ($fd:expr) => {{
+        if cfg!(target_os = "macos") && !has_multicast().unwrap_or(false) {
+            eprintln!("skipped: this Mac has no multicast");
+            return;
+        }
+        Group::new(GROUP, $fd)
+    }};
+}
+
+canbus::conformance_tests!(group!(false));
 
 mod fd {
     use super::*;
-    canbus::conformance_tests!(Group::new(GROUP, true));
+    canbus::conformance_tests!(group!(true));
 }
 
 fn frames() -> [Frame; 4] {
@@ -78,7 +103,7 @@ fn frames() -> [Frame; 4] {
 /// CAN FD frames.
 #[test]
 fn what_doesnt_arrive() {
-    let group = Group::new(GROUP, true);
+    let group = group!(true);
     let other = Group {
         address: "239.74.163.3",
         ..group
@@ -115,7 +140,7 @@ bus.shutdown()
         eprintln!("skipped: CANBUS_TEST_PYTHON is not set");
         return;
     };
-    let group = Group::new(GROUP, true);
+    let group = group!(true);
     let bus = open(group.config()).unwrap();
     let mut child = Command::new(python)
         .args(["-c", SCRIPT, GROUP, &group.port.to_string(), "4"])

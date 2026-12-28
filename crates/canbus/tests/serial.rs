@@ -312,7 +312,7 @@ impl Hub {
                 .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
                 .collect();
             if lower == 'r' {
-                assert!(data.is_empty());
+                assert_eq!(data, [0; 0]);
             } else {
                 assert_eq!(fd_dlc(u8::try_from(data.len()).unwrap()), dlc, "{line}");
             }

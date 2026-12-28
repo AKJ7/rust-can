@@ -1,9 +1,13 @@
 # Changelog
 
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor
-version may break existing code. `rust-can` and `rust-can-core` share their version.
+version may break existing code. All crates share their version.
 
-## Unreleased
+## 0.3.0 (2026-12-28)
+
+Many more adapters, log files and a command-line program. As before, nothing has been tested
+on a real CAN adapter; the README says what each backend was tested against. Code for 0.2.0
+should work unchanged.
 
 - **Vendors' adapters:** three backends, each a cargo feature. They load the vendor's
   library when a bus opens. They have only been tested against simulated libraries, not on
@@ -27,7 +31,8 @@ version may break existing code. `rust-can` and `rust-can-core` share their vers
   - `canalystii`: CANalyst-II.
   - `panda`: comma.ai's red panda, and the one in the comma three, 3X and four.
 - **Buses over the network:**
-  - `udp_multicast`: shared with python-can programs over UDP multicast.
+  - `udp_multicast`: shared with python-can programs over UDP multicast. Not tested on
+    macOS.
   - `canexplorer_remote`: buses that CANExplorer's `can-server` shares, also over TLS
     (`tls` feature).
   - `panda_udp`: what a white panda receives, over Wi-Fi.
@@ -50,6 +55,8 @@ version may break existing code. `rust-can` and `rust-can-core` share their vers
   the channels there are, and `can check` the interfaces that work.
 - `ErrorFrame::from_linux` and `to_linux` convert the Linux kernel's error messages.
 - `BusInfo::device` names the adapter, with its serial number or device ID.
+
+Requires Rust 1.85, and a C compiler for the `tls` feature and `rust-can-cli`.
 
 ## 0.2.0 (2026-12-28)
 

@@ -6,7 +6,7 @@ Controller Area Network for Rust: one API over every CAN adapter, in the spirit 
 
 ```toml
 [dependencies]
-rust-can = { git = "https://github.com/AKJ7/rust-can", tag = "v0.2.0" }
+rust-can = { git = "https://github.com/AKJ7/rust-can", tag = "v0.3.0" }
 ```
 
 ```rust
@@ -103,7 +103,7 @@ are on by default.
 | `cantact` | Windows, Linux, macOS | simulated | a simulated adapter |
 | `canalystii` | Windows, Linux, macOS | simulated | a simulated adapter |
 | `panda` | Windows, Linux, macOS | simulated | a simulated panda |
-| `udp_multicast` | Every system | stable | itself |
+| `udp_multicast` | Every system | stable | itself, but not on macOS |
 | `canexplorer_remote` | Every system | simulated | a simulated server |
 | `panda_udp` | Every system | simulated | a simulated panda, receiving only |
 <!-- backend status: end -->

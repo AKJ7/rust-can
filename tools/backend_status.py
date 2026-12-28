@@ -34,7 +34,7 @@ BACKENDS = {
     "cantact": ("Windows, Linux, macOS", "a simulated adapter"),
     "canalystii": ("Windows, Linux, macOS", "a simulated adapter"),
     "panda": ("Windows, Linux, macOS", "a simulated panda"),
-    "udp_multicast": ("Every system", "itself"),
+    "udp_multicast": ("Every system", "itself, but not on macOS"),
     "canexplorer_remote": ("Every system", "a simulated server"),
     "panda_udp": ("Every system", "a simulated panda, receiving only"),
 }
