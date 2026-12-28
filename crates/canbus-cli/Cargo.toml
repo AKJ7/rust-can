@@ -1,0 +1,36 @@
+[package]
+name = "rust-can-cli"
+description = "The can command: records, replays, shows, converts and bridges CAN traffic on any adapter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["can", "can-bus", "canfd", "automotive", "cli"]
+categories = ["command-line-utilities", "hardware-support"]
+readme = "README.md"
+
+[[bin]]
+name = "can"
+path = "src/main.rs"
+
+[dependencies]
+# Every backend, as people who install this can't choose any later.
+canbus = { workspace = true, features = [
+    "virtual", "socketcan", "socketcand", "pcan", "kvaser", "vector", "slcan", "serial", "robotell",
+    "seeedstudio", "usbcan_analyzer", "gvret",
+] }
+canbus-io = { workspace = true, features = ["blf", "gz"] }
+clap.workspace = true
+clap_complete.workspace = true
+ctrlc.workspace = true
+log = { workspace = true, features = ["std"] }
+ratatui.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc.workspace = true
+socketcan.workspace = true
+
+[lints]
+workspace = true

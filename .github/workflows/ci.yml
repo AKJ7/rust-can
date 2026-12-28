@@ -62,6 +62,10 @@ jobs:
           for backend in pcan kvaser vector; do
             cargo +stable test --locked -p "sim-$backend" | tee "status/$backend.simulated.log"
           done
+          for backend in slcan serial robotell seeedstudio usbcan_analyzer gvret; do
+            cargo +stable test --locked -p rust-can --test serial "$backend::" \
+              | tee "status/$backend.simulated.log"
+          done
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-latest'
         with:
@@ -110,6 +114,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           tools/test-vcan.sh socketcan | tee status/socketcan.simulated.log
           tools/test-vcan.sh socketcand | tee status/socketcand.simulated.log
+          tools/test-vcan.sh cli
       - uses: actions/upload-artifact@v4
         with:
           name: status-vcan

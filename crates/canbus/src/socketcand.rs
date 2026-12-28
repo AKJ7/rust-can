@@ -19,14 +19,14 @@
 //! - Error frames say what kind of error it was, but not the details, and only arrive
 //!   if the server was started with an error mask (`-e`).
 
-use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::wire::{Queue, is_timeout, lock, write_command};
 use crate::{
     Bus, BusConfig, BusInfo, Capabilities, Channel, DataFrame, Error, ErrorFrame, ErrorKind,
     FdFrame, Filter, Frame, Id, IdExt as _, Message, Options, Protocol, Result, SoftwareFilters,
@@ -36,16 +36,8 @@ use crate::{
 const DEFAULT_PORT: u16 = 29536;
 /// How long connecting and each answer while opening may take.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long the rest of a command may take once its start was sent.
-const FINISH_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest element the server sends is a CAN FD frame of about 180 bytes.
 const MAX_ELEMENT: usize = 4096;
-/// Received messages kept. When full, the oldest is dropped.
-const RX_QUEUE_SIZE: usize = 65_536;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// How to open a [`SocketcandBus`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,78 +99,6 @@ pub(crate) fn open(config: &BusConfig) -> Result<Box<dyn Bus>> {
     Ok(Box::new(SocketcandBus::open(&config.try_into()?)?))
 }
 
-/// What the receiving thread shares with the bus.
-#[derive(Debug, Default)]
-struct Queue {
-    state: Mutex<QueueState>,
-    ready: Condvar,
-}
-
-#[derive(Debug, Default)]
-struct QueueState {
-    messages: VecDeque<Message>,
-    /// Why no more will arrive.
-    closed: Option<String>,
-    overflowed: bool,
-}
-
-impl Queue {
-    fn push(&self, msg: Message) {
-        let mut state = lock(&self.state);
-        if state.messages.len() >= RX_QUEUE_SIZE {
-            state.messages.pop_front();
-            if !state.overflowed {
-                log::warn!("socketcand: the receive queue is full, dropping the oldest messages");
-                state.overflowed = true;
-            }
-        }
-        state.messages.push_back(msg);
-        drop(state);
-        self.ready.notify_one();
-    }
-
-    fn close(&self, why: String) {
-        lock(&self.state).closed.get_or_insert(why);
-        self.ready.notify_all();
-    }
-
-    fn check_open(&self) -> Result<()> {
-        match &lock(&self.state).closed {
-            Some(why) => Err(Error::new(ErrorKind::Closed, why.clone())),
-            None => Ok(()),
-        }
-    }
-
-    /// Messages received before the connection closed are still returned.
-    fn pop(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
-        // A timeout too long to represent is the same as none.
-        let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
-        let mut state = lock(&self.state);
-        loop {
-            if let Some(msg) = state.messages.pop_front() {
-                return Ok(Some(msg));
-            }
-            if let Some(why) = &state.closed {
-                return Err(Error::new(ErrorKind::Closed, why.clone()));
-            }
-            state = if let Some(deadline) = deadline {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Ok(None);
-                }
-                self.ready
-                    .wait_timeout(state, remaining)
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0
-            } else {
-                self.ready
-                    .wait(state)
-                    .unwrap_or_else(PoisonError::into_inner)
-            };
-        }
-    }
-}
-
 /// A CAN interface of a socketcand server.
 #[derive(Debug)]
 pub struct SocketcandBus {
@@ -221,7 +141,7 @@ impl SocketcandBus {
         let clone = || elements.stream.try_clone();
         let writer = clone().map_err(|e| failed("using", e))?;
         let connection = clone().map_err(|e| failed("using", e))?;
-        let queue = Arc::<Queue>::default();
+        let queue = Arc::new(Queue::new("socketcand"));
         let thread = thread::Builder::new()
             .name("canbus-socketcand".into())
             .spawn({
@@ -276,7 +196,7 @@ impl Bus for SocketcandBus {
         })?;
         self.queue.check_open()?;
         let mut writer = lock(&self.writer);
-        write_command(&mut writer, command.as_bytes(), timeout).map_err(|e| {
+        write_command(&mut *writer, command.as_bytes(), timeout).map_err(|e| {
             if is_timeout(&e) {
                 return Error::new(ErrorKind::Timeout, "the connection to socketcand is stuck");
             }
@@ -347,38 +267,6 @@ fn receive(elements: &mut Elements<TcpStream>, queue: &Queue, channel: &Channel)
             Err(e) => return format!("the connection to socketcand broke: {e}"),
         }
     }
-}
-
-fn is_timeout(e: &io::Error) -> bool {
-    // Which one it is depends on the system.
-    matches!(
-        e.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-    )
-}
-
-/// Writes a whole command, or nothing if the timeout runs out.
-fn write_command(
-    stream: &mut TcpStream,
-    command: &[u8],
-    timeout: Option<Duration>,
-) -> io::Result<()> {
-    // Zero is not allowed, and means "don't wait" here.
-    stream.set_write_timeout(timeout.map(|t| t.max(Duration::from_millis(1))))?;
-    let written = loop {
-        match stream.write(command) {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            other => break other?,
-        }
-    };
-    if written == command.len() {
-        return Ok(());
-    }
-    // Half a command would garble the next one.
-    stream.set_write_timeout(Some(FINISH_TIMEOUT))?;
-    stream
-        .write_all(&command[written..])
-        .map_err(|e| io::Error::new(io::ErrorKind::BrokenPipe, e))
 }
 
 /// Splits what the server sends into its `< … >` elements.

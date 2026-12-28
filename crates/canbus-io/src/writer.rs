@@ -16,6 +16,7 @@ use crate::{asc, candump, csv, printer, trc};
 #[derive(Debug, Clone, Default)]
 pub struct WriteOptions {
     channels: Vec<(Channel, u32)>,
+    level: Option<u32>,
 }
 
 impl WriteOptions {
@@ -24,8 +25,22 @@ impl WriteOptions {
         Self::default()
     }
 
+    /// How much to compress BLF and `.gz` files, from 0 (not at all) to 9 (slowly). The
+    /// default is 6.
+    #[must_use]
+    pub fn compression(mut self, level: u32) -> Self {
+        self.level = Some(level.min(9));
+        self
+    }
+
+    #[cfg(any(feature = "gz", feature = "blf"))]
+    pub(crate) fn level(&self) -> flate2::Compression {
+        self.level
+            .map_or_else(Default::default, flate2::Compression::new)
+    }
+
     /// Writes a channel as this number in formats that number their channels, which are
-    /// ASC and TRC. They usually count from 1.
+    /// ASC, BLF and TRC. They usually count from 1.
     #[must_use]
     pub fn channel(mut self, channel: impl Into<Channel>, number: u32) -> Self {
         self.channels.push((channel.into(), number));
@@ -55,6 +70,7 @@ impl WriteOptions {
 
 /// Where the bytes go.
 enum Sink {
+    File(BufWriter<File>),
     Plain(BufWriter<Box<dyn Write + Send>>),
     #[cfg(feature = "gz")]
     Gz(BufWriter<flate2::write::GzEncoder<File>>),
@@ -63,6 +79,7 @@ enum Sink {
 impl Sink {
     fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
         match self {
+            Self::File(w) => w.write_all(bytes),
             Self::Plain(w) => w.write_all(bytes),
             #[cfg(feature = "gz")]
             Self::Gz(w) => w.write_all(bytes),
@@ -71,6 +88,7 @@ impl Sink {
 
     fn finish(&mut self) -> io::Result<()> {
         match self {
+            Self::File(w) => w.flush(),
             Self::Plain(w) => w.flush(),
             #[cfg(feature = "gz")]
             Self::Gz(w) => {
@@ -79,6 +97,26 @@ impl Sink {
             }
         }
     }
+
+    /// Replaces the start of the output, if it is a file.
+    #[cfg(feature = "blf")]
+    fn replace_start(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if let Self::File(w) = self {
+            io::Seek::rewind(w)?;
+            w.write_all(bytes)?;
+        }
+        Ok(())
+    }
+}
+
+/// What turns messages into bytes.
+enum Body {
+    Text {
+        encoder: Box<dyn Encoder>,
+        header_written: bool,
+    },
+    #[cfg(feature = "blf")]
+    Blf(Box<crate::blf::Writer>),
 }
 
 /// Writes messages to a log file.
@@ -90,11 +128,12 @@ impl Sink {
 /// error stops writing and returns the error from [`Listener::stop`].
 pub struct LogWriter {
     sink: Sink,
-    encoder: Box<dyn Encoder>,
+    body: Body,
     /// What messages about it call the file.
     name: String,
-    text: String,
-    header_written: bool,
+    /// What is written next.
+    out: Vec<u8>,
+    written: u64,
     finished: bool,
     left_out: u64,
     /// While listening, there is nobody to return it to.
@@ -123,42 +162,81 @@ impl LogWriter {
         if compressed && !cfg!(feature = "gz") {
             return Err(no_gz());
         }
+        if format == Format::Blf {
+            if cfg!(not(feature = "blf")) {
+                return Err(no_blf());
+            }
+            if compressed {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "BLF files are compressed already, and can't be written as .gz",
+                ));
+            }
+        }
         let name = path.display().to_string();
         let file = File::create(path).map_err(|e| failed(&name, "can't create it", e))?;
         let sink = match compressed {
             #[cfg(feature = "gz")]
             true => Sink::Gz(BufWriter::new(flate2::write::GzEncoder::new(
                 file,
-                flate2::Compression::default(),
+                options.level(),
             ))),
-            _ => Sink::Plain(BufWriter::new(Box::new(file))),
+            _ => Sink::File(BufWriter::new(file)),
         };
-        Ok(Self::with_name(format, sink, options, name))
+        Self::with_name(format, sink, options, name)
     }
 
     /// Writes messages to anything that takes bytes. They are buffered; see [`Printer`]
     /// for showing messages as they come.
     ///
+    /// The header of a BLF file is only complete at the end, and can't be changed here. It
+    /// has the start time, but no end time or number of objects, which readers can do
+    /// without.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] for BLF without the feature `blf`.
+    ///
     /// [`Printer`]: crate::Printer
-    pub fn new(format: Format, output: impl Write + Send + 'static, options: WriteOptions) -> Self {
+    pub fn new(
+        format: Format,
+        output: impl Write + Send + 'static,
+        options: WriteOptions,
+    ) -> Result<Self> {
         let sink = Sink::Plain(BufWriter::new(Box::new(output)));
         Self::with_name(format, sink, options, "the log".to_owned())
     }
 
-    fn with_name(format: Format, sink: Sink, options: WriteOptions, name: String) -> Self {
+    #[cfg_attr(feature = "blf", allow(clippy::unnecessary_wraps))]
+    fn with_name(format: Format, sink: Sink, options: WriteOptions, name: String) -> Result<Self> {
         let encoder: Box<dyn Encoder> = match format {
             Format::Asc => Box::new(asc::Writer::new(options)),
             Format::Candump => Box::new(candump::Writer),
             Format::Trc => Box::new(trc::Writer::new(options)),
             Format::Csv => Box::<csv::Writer>::default(),
             Format::Printer => Box::new(printer::Writer),
+            #[cfg(feature = "blf")]
+            Format::Blf => {
+                let writer = Box::new(crate::blf::Writer::new(options));
+                return Ok(Self::with_body(Body::Blf(writer), sink, name));
+            }
+            #[cfg(not(feature = "blf"))]
+            Format::Blf => return Err(no_blf()),
         };
+        let body = Body::Text {
+            encoder,
+            header_written: false,
+        };
+        Ok(Self::with_body(body, sink, name))
+    }
+
+    fn with_body(body: Body, sink: Sink, name: String) -> Self {
         Self {
             sink,
-            encoder,
+            body,
             name,
-            text: String::new(),
-            header_written: false,
+            out: Vec::new(),
+            written: 0,
             finished: false,
             left_out: 0,
             error: None,
@@ -172,27 +250,45 @@ impl LogWriter {
     /// [`ErrorKind::Unsupported`] if the format can't hold this message, after which
     /// others can still be written, and [`ErrorKind::Operation`] if writing fails.
     pub fn write(&mut self, msg: &Message) -> Result<()> {
-        self.text.clear();
-        let mut line = String::new();
-        // The header first, as it sets what times are relative to. It is only kept if the
-        // message is.
-        if !self.header_written {
-            let start = Some(msg.timestamp.as_nanos());
-            self.encoder.header(&mut self.text, start);
-        }
-        self.encoder
-            .message(&mut line, msg)
+        let result = match &mut self.body {
+            Body::Text {
+                encoder,
+                header_written,
+            } => {
+                // The header first, as it sets what times are relative to. It is only kept
+                // if the message is.
+                let mut text = String::new();
+                if !*header_written {
+                    encoder.header(&mut text, Some(msg.timestamp.as_nanos()));
+                }
+                encoder.message(&mut text, msg).map(|()| {
+                    *header_written = true;
+                    self.out.extend_from_slice(text.as_bytes());
+                })
+            }
+            #[cfg(feature = "blf")]
+            Body::Blf(writer) => writer.message(&mut self.out, msg),
+        };
+        result
             .map_err(|why| Error::new(ErrorKind::Unsupported, format!("{}: {why}", self.name)))?;
-        self.header_written = true;
-        self.text.push_str(&line);
         self.put()
     }
 
-    /// Writes what is in `text`.
+    /// Writes what is in `out`.
     fn put(&mut self) -> Result<()> {
-        self.sink
-            .write_all(self.text.as_bytes())
-            .map_err(|e| failed(&self.name, "writing failed", e))
+        let result = self.sink.write_all(&self.out);
+        self.written += self.out.len() as u64;
+        self.out.clear();
+        result.map_err(|e| failed(&self.name, "writing failed", e))
+    }
+
+    /// About how large the file is so far, in bytes. For a `.gz` file, before compression.
+    pub fn size(&self) -> u64 {
+        match &self.body {
+            Body::Text { .. } => self.written,
+            #[cfg(feature = "blf")]
+            Body::Blf(writer) => self.written + writer.pending() as u64,
+        }
     }
 
     /// How many messages were left out while listening, because the format can't hold
@@ -214,12 +310,30 @@ impl LogWriter {
         if std::mem::replace(&mut self.finished, true) {
             return Ok(());
         }
-        self.text.clear();
-        if !self.header_written {
-            self.encoder.header(&mut self.text, None);
-        }
-        self.encoder.footer(&mut self.text);
-        self.put()?;
+        let result = match &mut self.body {
+            Body::Text {
+                encoder,
+                header_written,
+            } => {
+                let mut text = String::new();
+                if !*header_written {
+                    encoder.header(&mut text, None);
+                }
+                encoder.footer(&mut text);
+                self.out.extend_from_slice(text.as_bytes());
+                self.put()
+            }
+            #[cfg(feature = "blf")]
+            Body::Blf(writer) => {
+                let header = writer.finish(&mut self.out);
+                self.put().and_then(|()| {
+                    self.sink
+                        .replace_start(&header)
+                        .map_err(|e| failed(&self.name, "writing failed", e))
+                })
+            }
+        };
+        result?;
         self.sink
             .finish()
             .map_err(|e| failed(&self.name, "writing failed", e))
@@ -268,6 +382,15 @@ pub(crate) fn no_gz() -> Error {
     Error::new(
         ErrorKind::Unsupported,
         "compressed files need the `gz` feature of rust-can-io",
+    )
+}
+
+/// The error for BLF files without the feature.
+#[cfg_attr(feature = "blf", allow(dead_code))]
+pub(crate) fn no_blf() -> Error {
+    Error::new(
+        ErrorKind::Unsupported,
+        "BLF files need the `blf` feature of rust-can-io",
     )
 }
 

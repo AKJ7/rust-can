@@ -11,10 +11,18 @@ use canbus_core::{
     Channel, ControllerState, DataFrame, Direction, ErrorClass, ErrorFrame, ErrorKind, FdFrame,
     Frame, Id, Listener, Message, RemoteFrame, Timestamp, TimestampSource, XlFrame, id,
 };
-use canbus_io::{Format, LogReader, LogWriter, Printer, WriteOptions, convert, create, read};
+use canbus_io::{
+    Format, LogReader, LogWriter, Printer, RotatingWriter, WriteOptions, convert, create, read,
+};
 use proptest::prelude::*;
 
-const FORMATS: [Format; 4] = [Format::Asc, Format::Candump, Format::Trc, Format::Csv];
+const FORMATS: [Format; 5] = [
+    Format::Asc,
+    Format::Blf,
+    Format::Candump,
+    Format::Trc,
+    Format::Csv,
+];
 /// When the messages of python-can's files start, in microseconds.
 const START: u64 = 1_700_000_000_125_000;
 
@@ -69,9 +77,9 @@ impl Drop for Dir {
     }
 }
 
-/// The messages in a text, and how many lines were skipped.
-fn parse(format: Format, text: &str) -> (Vec<Message>, u64) {
-    let mut reader = LogReader::new(format, io::Cursor::new(text.to_owned())).unwrap();
+/// The messages in a file, and how many lines were skipped.
+fn parse(format: Format, file: impl Into<Vec<u8>>) -> (Vec<Message>, u64) {
+    let mut reader = LogReader::new(format, io::Cursor::new(file.into())).unwrap();
     let messages = reader.by_ref().map(Result::unwrap).collect();
     (messages, reader.skipped_lines())
 }
@@ -104,9 +112,13 @@ impl Buffer {
 }
 
 /// Writes what the format can hold.
-fn write(format: Format, messages: &[Message]) -> String {
+fn write(format: Format, messages: &[Message]) -> Vec<u8> {
+    write_with(format, WriteOptions::new(), messages)
+}
+
+fn write_with(format: Format, options: WriteOptions, messages: &[Message]) -> Vec<u8> {
     let buffer = Buffer::default();
-    let mut writer = LogWriter::new(format, buffer.clone(), WriteOptions::new());
+    let mut writer = LogWriter::new(format, buffer.clone(), options).unwrap();
     for msg in messages {
         match writer.write(msg) {
             Err(e) if e.kind() == ErrorKind::Unsupported => {}
@@ -114,7 +126,7 @@ fn write(format: Format, messages: &[Message]) -> String {
         }
     }
     writer.finish().unwrap();
-    buffer.text()
+    buffer.0.lock().unwrap().clone()
 }
 
 /// What `tools/check_logs.py` lets python-can write.
@@ -161,6 +173,14 @@ fn files_of_python_can() {
         msg.timestamp = Timestamp::from_nanos(nanos, TimestampSource::Unknown);
     }
     assert_eq!(asc, all);
+
+    // Its writer calculates with floating-point numbers.
+    let mut blf = file("blf");
+    for msg in &mut blf {
+        let nanos = (msg.timestamp.as_nanos() + 500) / 1000 * 1000;
+        msg.timestamp = Timestamp::from_nanos(nanos, TimestampSource::Unknown);
+    }
+    assert_eq!(blf, all);
 
     let mut named = all.clone();
     for msg in &mut named {
@@ -411,13 +431,13 @@ fn malformed_lines_are_skipped() {
             Format::Trc => "1) 1000.0 0001 0",
             _ => "1.0 1  1 Rx d 0",
         };
-        let (messages, skipped) = parse(format, &format!("{before}{bad}\n{good}"));
+        let (messages, skipped) = parse(format, format!("{before}{bad}\n{good}"));
         assert_eq!((messages.len(), skipped), (1, 1), "{bad}");
         assert_eq!(messages[0].frame, data(std(1), &[]));
     }
     // A line without an end doesn't fill the memory.
     let endless = "x".repeat(1_000_000) + "\n(1.0) can0 001#";
-    let (messages, skipped) = parse(Format::Candump, &endless);
+    let (messages, skipped) = parse(Format::Candump, endless);
     assert_eq!((messages.len(), skipped), (1, 1));
 }
 
@@ -425,7 +445,7 @@ fn malformed_lines_are_skipped() {
 fn what_formats_can_not_hold() {
     let xl = at(START, XlFrame::new(1, &[1, 2]).unwrap().into());
     for format in FORMATS {
-        let mut writer = LogWriter::new(format, io::sink(), WriteOptions::new());
+        let mut writer = LogWriter::new(format, io::sink(), WriteOptions::new()).unwrap();
         assert_eq!(
             writer.write(&xl).unwrap_err().kind(),
             ErrorKind::Unsupported
@@ -433,14 +453,15 @@ fn what_formats_can_not_hold() {
         writer.write(&at(START, data(std(1), &[]))).unwrap();
         writer.finish().unwrap();
     }
-    assert!(write(Format::Printer, &[xl]).contains("XL"));
+    let printed = String::from_utf8(write(Format::Printer, &[xl])).unwrap();
+    assert!(printed.contains("XL"));
 }
 
 #[test]
 fn channels_get_numbers() {
     let buffer = Buffer::default();
     let options = WriteOptions::new().channel("body", 5);
-    let mut writer = LogWriter::new(Format::Asc, buffer.clone(), options);
+    let mut writer = LogWriter::new(Format::Asc, buffer.clone(), options).unwrap();
     for channel in ["body", "can2"] {
         let msg = at(START, data(std(0x123), &[])).with_channel(channel);
         writer.write(&msg).unwrap();
@@ -455,7 +476,7 @@ fn channels_get_numbers() {
 fn files_by_extension() {
     let dir = Dir::new("extension");
     let messages = python_can_messages();
-    for name in ["a.asc", "a.LOG", "a.csv.gz", "a.trc.gz"] {
+    for name in ["a.asc", "a.blf", "a.LOG", "a.csv.gz", "a.trc.gz"] {
         let path = dir.path(name);
         let mut writer = create(&path).unwrap();
         writer.write(&messages[0]).unwrap();
@@ -472,7 +493,7 @@ fn files_by_extension() {
     assert_eq!(kind("a.txt"), ErrorKind::Operation);
     std::fs::write(dir.path("a.txt"), "").unwrap();
     assert_eq!(kind("a.txt"), ErrorKind::Unsupported);
-    for name in ["a", "a.gz", "a.blf", ".asc"] {
+    for name in ["a", "a.gz", "a.mf4", ".asc"] {
         assert_eq!(kind(name), ErrorKind::InvalidInput, "{name}");
     }
     // A damaged file ends with an error rather than as if it were complete.
@@ -486,7 +507,8 @@ fn files_by_extension() {
 fn converting() {
     let dir = Dir::new("convert");
     let (log, trc) = (dir.path("in.log"), dir.path("out.trc"));
-    let text = write(Format::Candump, &python_can_messages()) + "nonsense\n";
+    let mut text = write(Format::Candump, &python_can_messages());
+    text.extend(b"nonsense\n");
     std::fs::write(&log, &text).unwrap();
     let done = convert(&log, &trc).unwrap();
     // TRC files have no error frames.
@@ -499,7 +521,56 @@ fn converting() {
     let same = dir.path(".").join("in.log");
     let err = convert(&log, same).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidInput);
-    assert_eq!(std::fs::read_to_string(&log).unwrap(), text);
+    assert_eq!(std::fs::read(&log).unwrap(), text);
+}
+
+#[test]
+fn files_that_rotate() {
+    let dir = Dir::new("rotate");
+    let messages = |n: std::ops::Range<u64>| n.map(|n| at(START + n * 1000, data(std(1), &[1])));
+    // The numbers of the files, and how many messages each has.
+    let files = |name: &str, extension: &str| -> Vec<(String, usize)> {
+        let mut files: Vec<_> = std::fs::read_dir(dir.path("")).unwrap().flatten().collect();
+        files.retain(|f| f.file_name().to_string_lossy().starts_with(name));
+        let mut files: Vec<(String, usize)> = files
+            .iter()
+            .map(|f| {
+                let file_name = f.file_name().into_string().unwrap();
+                let number = file_name.strip_suffix(extension).unwrap();
+                let number = number.rsplit_once('#').map_or("last", |(_, n)| n);
+                (number.to_owned(), read(f.path()).unwrap().count())
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let count = |list: &[(&str, usize)]| -> Vec<(String, usize)> {
+        list.iter().map(|(n, c)| ((*n).to_owned(), *c)).collect()
+    };
+
+    let mut writer = RotatingWriter::create(dir.path("age.v1.csv.gz"), WriteOptions::new())
+        .unwrap()
+        .max_age(Duration::from_millis(10));
+    for msg in messages(0..25) {
+        writer.write(&msg).unwrap();
+    }
+    assert_eq!(writer.completed(), 2);
+    writer.finish().unwrap();
+    let expected = count(&[("000", 10), ("001", 10), ("last", 5)]);
+    assert_eq!(files("age.v1", ".csv.gz"), expected);
+
+    // Its lines have 43 bytes. As a listener.
+    let mut writer = RotatingWriter::create(dir.path("size.log"), WriteOptions::new())
+        .unwrap()
+        .max_size(100);
+    let xl = at(START, XlFrame::new(1, &[1, 2]).unwrap().into());
+    for msg in messages(0..7).chain([xl]) {
+        writer.on_message(&msg);
+    }
+    assert_eq!(writer.left_out(), 1);
+    writer.stop().unwrap();
+    let expected = count(&[("000", 3), ("001", 3), ("last", 1)]);
+    assert_eq!(files("size", ".log"), expected);
 }
 
 #[test]
@@ -539,7 +610,7 @@ fn errors_while_listening_are_kept_for_the_end() {
         }
     }
     let msg = at(START, data(std(1), &[]));
-    let mut writer = LogWriter::new(Format::Candump, Full, WriteOptions::new());
+    let mut writer = LogWriter::new(Format::Candump, Full, WriteOptions::new()).unwrap();
     let mut printer = Printer::new(Full);
     // More than is buffered.
     for _ in 0..1000 {
@@ -592,18 +663,18 @@ proptest! {
     #[test]
     fn round_trips(messages in any_messages()) {
         for format in FORMATS {
-            let text = write(format, &messages);
-            let (back, skipped) = parse(format, &text);
+            let file = write(format, &messages);
+            let (back, skipped) = parse(format, file.clone());
             prop_assert_eq!(skipped, 0);
             if back.is_empty() {
                 // Only errors, for TRC. The file then says when it was written.
                 continue;
             }
-            prop_assert_eq!(&write(format, &back), &text);
+            prop_assert_eq!(&write(format, &back), &file);
             let mut wanted = messages.clone();
             match format {
                 Format::Trc => wanted.retain(|m| !matches!(m.frame, Frame::Error(_))),
-                Format::Asc | Format::Candump => for msg in &mut wanted {
+                Format::Asc | Format::Blf | Format::Candump => for msg in &mut wanted {
                     if let Frame::Error(_) = msg.frame {
                         msg.direction = Direction::Rx;
                     }
@@ -645,18 +716,21 @@ proptest! {
         damage in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..30),
     ) {
         for format in FORMATS {
-            let mut bytes = write(format, &messages).into_bytes();
+            let mut bytes = write(format, &messages);
             for (index, byte) in &damage {
                 let index = index.index(bytes.len());
                 bytes[index] = *byte;
             }
-            LogReader::new(format, io::Cursor::new(bytes)).unwrap().for_each(drop);
+            // The start of a BLF file is read at once.
+            if let Ok(reader) = LogReader::new(format, io::Cursor::new(bytes)) {
+                reader.for_each(drop);
+            }
         }
     }
 
     #[test]
     fn any_words(words in prop::collection::vec("[-+0-9a-fxX.#_():;=$,]{0,12}|[A-Za-z]{1,8}|Rx|CANFD|\n| ", 0..100)) {
-        for format in FORMATS {
+        for format in FORMATS.into_iter().filter(|f| *f != Format::Blf) {
             for header in ["", ";$FILEVERSION=2.1\n;$COLUMNS=N,O,T,B,I,d,R,L,D\n", ";$FILEVERSION=1.3\n"] {
                 let text = header.to_owned() + &words.join(" ");
                 LogReader::new(format, io::Cursor::new(text)).unwrap().for_each(drop);

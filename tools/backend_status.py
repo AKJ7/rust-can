@@ -24,6 +24,12 @@ BACKENDS = {
     "pcan": ("Windows, Linux, macOS", "a simulated PCAN-Basic"),
     "kvaser": ("Windows, Linux", "a simulated CANlib"),
     "vector": ("Windows", "a simulated XL Driver Library"),
+    "slcan": ("Every system", "a simulated adapter"),
+    "serial": ("Every system", "a simulated adapter"),
+    "robotell": ("Every system", "a simulated adapter"),
+    "seeedstudio": ("Every system", "a simulated adapter"),
+    "usbcan_analyzer": ("Every system", "a simulated adapter"),
+    "gvret": ("Every system", "a simulated adapter"),
 }
 START, END = "<!-- backend status: start -->\n", "<!-- backend status: end -->"
 

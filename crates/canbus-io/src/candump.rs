@@ -3,8 +3,8 @@
 use std::fmt::Write as _;
 
 use canbus_core::{
-    Channel, DataFrame, Direction, ErrorFrame, FdFrame, Frame, Message, RemoteFrame, Timestamp,
-    TimestampSource,
+    Channel, DataFrame, Direction, Error, ErrorFrame, ErrorKind, FdFrame, Frame, Message,
+    RemoteFrame, Timestamp, TimestampSource,
 };
 
 use crate::text::{Decoder, Encoder, Line, LineError, hex, make_id, number, raw_id, seconds};
@@ -39,12 +39,48 @@ impl Decoder for Reader {
             Err(_) => channel.into(),
         };
         let time = Timestamp::from_nanos(time, TimestampSource::Unknown);
-        let msg = Message::new(parse_frame(frame)?, time);
+        let msg = Message::new(self::frame(frame)?, time);
         Ok(Some(msg.with_channel(channel).with_direction(direction)))
     }
 }
 
-fn parse_frame(text: &str) -> Result<Frame, LineError> {
+/// Reads a frame as `cansend` and candump's logs write it.
+///
+/// ```
+/// use canbus_core::{Frame, IdExt};
+///
+/// for text in [
+///     "123#DEADBEEF", // three digits for a standard identifier, eight for an extended one
+///     "00000123#DE.AD.BE.EF",
+///     "123#R8",       // a remote frame
+///     "123##1DEAD",   // CAN FD; 1 is bit rate switching, 2 the error state indicator
+/// ] {
+///     assert_eq!(canbus_io::parse_frame(text)?.id().unwrap().as_raw(), 0x123);
+/// }
+/// # Ok::<(), canbus_core::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// [`ErrorKind::InvalidInput`] if it is malformed.
+pub fn parse_frame(text: &str) -> canbus_core::Result<Frame> {
+    let malformed = |why: &str| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("`{text}` is not a frame such as 123#DEADBEEF: {why}"),
+        )
+    };
+    let compact = match text.split_once('#') {
+        Some((id, data)) => format!("{id}#{}", data.replace('.', "")),
+        None => text.to_owned(),
+    };
+    frame(&compact).map_err(|e| match e {
+        LineError::Skip(why) => malformed(&why),
+        LineError::Fatal(e) => e,
+    })
+}
+
+fn frame(text: &str) -> Result<Frame, LineError> {
     let (id_text, data) = text.split_once('#').ok_or("its frame has no `#`")?;
     let raw = number(id_text, 16).ok_or("its identifier is malformed")?;
     let extended = id_text.len() > 3;

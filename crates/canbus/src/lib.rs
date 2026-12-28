@@ -3,8 +3,9 @@
 //!
 //! This crate is at an early stage: it has the frame types, bit timing, the [`Bus`]
 //! trait and opening buses by name ([`open`], [`open_default`]). The backends so far are
-//! the virtual bus, Linux's `SocketCAN`, socketcand, and the adapters of PEAK, Kvaser and
-//! Vector. Other crates can add theirs with [`register`].
+//! the virtual bus, Linux's `SocketCAN`, socketcand, the adapters of PEAK, Kvaser and
+//! Vector, and adapters that look like a serial port. Other crates can add theirs with
+//! [`register`].
 //!
 //! ```
 //! use canbus::{DataFrame, FdFrame, Frame, id};
@@ -30,6 +31,8 @@
 //! - `socketcand`: the `socketcand` module, a client for socketcand servers.
 //! - `pcan`, `kvaser`, `vector`: the modules of the same names, for those vendors'
 //!   adapters. Their libraries are loaded when a bus opens, not needed to build.
+//! - `slcan`, `serial`, `robotell`, `seeedstudio`, `usbcan_analyzer`, `gvret`: the
+//!   `serial` module, for adapters that look like a serial port.
 //! - `tokio`: `open_async` and `Threaded`, which make every backend an [`AsyncBus`].
 //! - `futures`: `AsyncBusExt`, with `Stream` and `Sink` adapters.
 //! - `ffi`: the `ffi` module and `vendor_library!`, for writing backends that load a
@@ -54,6 +57,18 @@ mod periodic;
 ))]
 mod poll;
 mod registry;
+#[cfg(all(
+    any(
+        feature = "gvret",
+        feature = "robotell",
+        feature = "seeedstudio",
+        feature = "serial",
+        feature = "slcan",
+        feature = "usbcan_analyzer"
+    ),
+    any(unix, windows)
+))]
+pub mod serial;
 #[cfg(all(feature = "socketcan", target_os = "linux"))]
 pub mod socketcan;
 #[cfg(feature = "socketcand")]
@@ -71,6 +86,21 @@ pub mod vector;
 mod vendor;
 #[cfg(feature = "virtual")]
 pub mod virtual_bus;
+#[cfg(any(
+    feature = "socketcand",
+    all(
+        any(
+            feature = "gvret",
+            feature = "robotell",
+            feature = "seeedstudio",
+            feature = "serial",
+            feature = "slcan",
+            feature = "usbcan_analyzer"
+        ),
+        any(unix, windows)
+    )
+))]
+mod wire;
 
 pub use config::{BusConfig, ConfigLoader, FdConfig, Options, Timing, Value};
 #[cfg(feature = "tokio")]

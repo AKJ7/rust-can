@@ -20,7 +20,7 @@ import can
 
 # At a whole millisecond, as python-can's ASC files cut off the rest.
 START = 1_700_000_000.125
-EXTENSIONS = ("asc", "log", "csv", "trc")
+EXTENSIONS = ("asc", "blf", "log", "csv", "trc")
 
 
 def messages() -> list[can.Message]:
@@ -98,6 +98,7 @@ def write(path: pathlib.Path) -> None:
     extension = path.suffix[1:]
     writer = {
         "asc": can.ASCWriter,
+        "blf": can.BLFWriter,
         "log": can.CanutilsLogWriter,
         "csv": can.CSVWriter,
         "trc": can.TRCWriter,

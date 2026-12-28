@@ -1,6 +1,6 @@
 [package]
 name = "rust-can-io"
-description = "Reads and writes CAN log files (ASC, candump, TRC, CSV) for the rust-can crate"
+description = "Reads and writes CAN log files (BLF, ASC, candump, TRC, CSV) for the rust-can crate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,9 @@ readme = "README.md"
 name = "canbus_io"
 
 [features]
-default = ["gz"]
+default = ["blf", "gz"]
+# Vector's BLF files
+blf = ["dep:flate2"]
 # Reading and writing files ending in .gz
 gz = ["dep:flate2"]
 
@@ -27,6 +29,7 @@ flate2 = { workspace = true, optional = true }
 log.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 canbus = { workspace = true, features = ["virtual"] }
 proptest.workspace = true
 

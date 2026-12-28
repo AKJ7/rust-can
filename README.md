@@ -23,7 +23,8 @@ In code, the crate is called `canbus`.
 
 - **`rust-can`** opens buses by name, from code, a string, or python-can's configuration
   files. With the `tokio` feature, every bus is also async.
-- **`rust-can-io`** reads and writes log files: ASC, candump, TRC and CSV.
+- **`rust-can-io`** reads and writes log files: BLF, ASC, candump, TRC and CSV.
+- **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
 
 ## Recording and sending
@@ -44,6 +45,27 @@ heartbeat.stop()?;
 notifier.stop()?;
 ```
 
+## Command line
+
+```sh
+cargo install --git https://github.com/AKJ7/rust-can rust-can-cli
+
+can logger -i socketcan -c can0 -f drive.blf       # record until Ctrl+C
+can player -i socketcan -c can0 drive.blf          # replay with the recorded times
+can viewer -i slcan -c /dev/ttyACM0 -b 500k        # a live table
+can logconvert drive.blf drive.asc
+```
+
+[Its README](crates/canbus-cli/README.md) has the rest.
+
+## Speed
+
+Reading a BLF file of 1000 MB with 88 million messages takes 4.2 s, which is 21 million
+messages per second. python-can 4.6.1 reads about 1 million per second,
+measured on the first 2 million of them.
+Measured by `tools/bench_blf.py` on a computer with 8 threads, of which python-can uses one
+and `rust-can-io` two.
+
 ## Backends
 
 Each is a cargo feature of `rust-can` with the interface's name. `virtual` and `socketcan`
@@ -55,9 +77,15 @@ are on by default.
 | `virtual` | Every system | stable | itself |
 | `socketcan` | Linux | simulated | the kernel's `vcan` interfaces |
 | `socketcand` | Every system | simulated | socketcand 0.6.1 on `vcan` |
-| `pcan` | Windows, Linux, macOS | simulated | a simulated PCAN-Basic |
-| `kvaser` | Windows, Linux | simulated | a simulated CANlib |
-| `vector` | Windows | simulated | a simulated XL Driver Library |
+| `pcan` | Windows, Linux, macOS | experimental | – |
+| `kvaser` | Windows, Linux | experimental | – |
+| `vector` | Windows | experimental | – |
+| `slcan` | Every system | simulated | a simulated adapter |
+| `serial` | Every system | simulated | a simulated adapter |
+| `robotell` | Every system | simulated | a simulated adapter |
+| `seeedstudio` | Every system | simulated | a simulated adapter |
+| `usbcan_analyzer` | Every system | simulated | a simulated adapter |
+| `gvret` | Every system | simulated | a simulated adapter |
 <!-- backend status: end -->
 
 - **stable:** passes the conformance suite on the real thing.

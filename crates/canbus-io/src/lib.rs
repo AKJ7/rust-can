@@ -25,32 +25,38 @@
 //! | --- | --- | --- |
 //! | [`Asc`](Format::Asc) | `.asc` | Vector's text format (`CANoe`, `CANalyzer`) |
 //! | [`Candump`](Format::Candump) | `.log` | what `candump -l` writes |
+//! | [`Blf`](Format::Blf) | `.blf` | Vector's binary format; see [`blf`] for its other objects |
 //! | [`Trc`](Format::Trc) | `.trc` | PEAK's format: reads 1.0, 1.1, 1.3, 2.0 and 2.1, writes 2.1 |
 //! | [`Csv`](Format::Csv) | `.csv` | python-can's columns |
 //! | [`Printer`](Format::Printer) | `.txt` | python-can's human-readable lines; writing only |
 //!
 //! Any of them can be compressed, with `.gz` after the extension (feature `gz`, on by
-//! default).
+//! default), except that BLF is compressed already and only read this way. BLF is the
+//! feature `blf`, also on by default.
 //!
 //! # What the formats keep
 //!
-//! - **Timestamps** are written in microseconds. `CSV` keeps all digits. A file that
+//! - **Timestamps** are written in microseconds. BLF and `CSV` keep all digits. A file that
 //!   doesn't say when it starts gives times since its start. ASC files have the local
 //!   time of the computer that wrote them, and it is read as local time here.
-//! - **Channels:** ASC and TRC number channels from 1, and [`Channel::Index`] counts from
+//! - **Channels:** ASC, BLF and TRC number channels from 1, and [`Channel::Index`] counts from
 //!   0, so channel 1 of a file is `Index(0)`. A named channel is written as the number it
 //!   ends in, plus one: `can0` is 1. [`WriteOptions::channel`] chooses other numbers. CSV
 //!   has no channels.
 //! - **CAN FD:** CSV has no column for it. Frames of up to 8 bytes become classic ones, and
 //!   longer ones lose their flags.
-//! - **Error frames:** candump logs keep the details, ASC and CSV only that there was one,
+//! - **Error frames:** candump logs keep the details, ASC and CSV only that there was one, as BLF does here,
 //!   and TRC files here have none.
 //! - **CAN XL** frames can only be printed.
 //!
 //! # Listening
 //!
 //! [`LogWriter`] and [`Printer`] are [`Listener`]s, so a `canbus::Notifier` can record a
-//! bus with them.
+//! bus with them. [`RotatingWriter`] starts a new file now and then.
+//!
+//! # Replaying
+//!
+//! [`Pacer`] says when to send each message of a log.
 //!
 //! [`Channel::Index`]: canbus_core::Channel::Index
 //! [`Listener`]: canbus_core::Listener
@@ -58,10 +64,14 @@
 #![forbid(unsafe_code)]
 
 mod asc;
+#[cfg(feature = "blf")]
+pub mod blf;
 mod candump;
 mod csv;
+mod pacer;
 mod printer;
 mod reader;
+mod rotating;
 mod text;
 mod trc;
 mod writer;
@@ -70,8 +80,11 @@ use std::path::Path;
 
 use canbus_core::{Error, ErrorKind, Result};
 
+pub use candump::parse_frame;
+pub use pacer::Pacer;
 pub use printer::{Printer, display};
 pub use reader::LogReader;
+pub use rotating::RotatingWriter;
 pub use writer::{LogWriter, WriteOptions};
 
 /// A format of log files.
@@ -80,6 +93,8 @@ pub use writer::{LogWriter, WriteOptions};
 pub enum Format {
     /// Vector's text format.
     Asc,
+    /// Vector's binary format.
+    Blf,
     /// What `candump -l` writes.
     Candump,
     /// PEAK's trace files.
@@ -110,6 +125,7 @@ impl Format {
         };
         let format = match name.as_str() {
             "asc" => Self::Asc,
+            "blf" => Self::Blf,
             "log" => Self::Candump,
             "trc" => Self::Trc,
             "csv" => Self::Csv,
@@ -118,7 +134,7 @@ impl Format {
                 return Err(Error::new(
                     ErrorKind::InvalidInput,
                     format!(
-                        "{}: the extension must be asc, log, trc, csv or txt, or one of them \
+                        "{}: the extension must be asc, blf, log, trc, csv or txt, or one of them \
                          and gz",
                         path.display()
                     ),
@@ -157,7 +173,7 @@ pub struct Converted {
     pub messages: u64,
     /// How many messages the new format can't hold.
     pub left_out: u64,
-    /// How many lines of the input were not understood.
+    /// How many lines of the input were not understood, or places in a BLF file.
     pub skipped_lines: u64,
 }
 
@@ -168,6 +184,19 @@ pub struct Converted {
 /// Those of [`read`] and [`create`], [`ErrorKind::InvalidInput`] if both paths are the
 /// same file, and [`ErrorKind::Operation`] if reading or writing fails.
 pub fn convert(from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<Converted> {
+    convert_with(from, to, WriteOptions::new())
+}
+
+/// Converts a log file as [`convert`] does, with options for the new file.
+///
+/// # Errors
+///
+/// Those of [`convert`].
+pub fn convert_with(
+    from: impl AsRef<Path>,
+    to: impl AsRef<Path>,
+    options: WriteOptions,
+) -> Result<Converted> {
     let (from, to) = (from.as_ref(), to.as_ref());
     let mut input = read(from)?;
     // Creating the output would empty the input.
@@ -179,7 +208,7 @@ pub fn convert(from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<Converted
             ));
         }
     }
-    let mut output = create(to)?;
+    let mut output = LogWriter::create(to, options)?;
     let (mut messages, mut left_out) = (0, 0);
     for msg in &mut input {
         match output.write(&msg?) {

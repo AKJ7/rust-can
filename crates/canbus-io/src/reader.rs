@@ -17,24 +17,34 @@ const MAX_LINE: u64 = 64 * 1024;
 /// The messages of a log file, as an iterator that reads the file as it goes.
 ///
 /// Lines that are malformed are skipped, logged as warnings with their numbers, and
-/// counted in [`LogReader::skipped_lines`]. An error means that reading failed, and ends
-/// the iterator.
+/// counted in [`LogReader::skipped_lines`], as are the damaged parts of BLF files. An error
+/// means that reading failed, and ends the iterator.
 pub struct LogReader {
-    input: Box<dyn BufRead + Send>,
-    decoder: Box<dyn Decoder>,
+    source: Source,
     /// What messages about it call the file.
     name: String,
+    skipped: u64,
+    other_objects: u64,
+    done: bool,
+}
+
+enum Source {
+    Text(Lines),
+    #[cfg(feature = "blf")]
+    Blf(Box<crate::blf::Reader>),
+}
+
+struct Lines {
+    input: Box<dyn BufRead + Send>,
+    decoder: Box<dyn Decoder>,
     line: Vec<u8>,
     line_number: u64,
-    skipped: u64,
-    done: bool,
 }
 
 impl fmt::Debug for LogReader {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LogReader")
             .field("name", &self.name)
-            .field("line_number", &self.line_number)
             .field("skipped", &self.skipped)
             .finish_non_exhaustive()
     }
@@ -59,11 +69,14 @@ impl LogReader {
         Self::with_name(format, input, name)
     }
 
-    /// Reads messages from anything that has bytes.
+    /// Reads messages from anything that has bytes. The start of a BLF file is read at
+    /// once.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Unsupported`] for a format that can't be read.
+    /// [`ErrorKind::Unsupported`] for a format that can't be read,
+    /// [`ErrorKind::InvalidInput`] if BLF was asked for but is not there, and
+    /// [`ErrorKind::Operation`] if reading fails.
     pub fn new(format: Format, input: impl Read + Send + 'static) -> Result<Self> {
         Self::with_name(format, input, "the log".to_owned())
     }
@@ -74,6 +87,13 @@ impl LogReader {
             Format::Candump => Box::new(candump::Reader),
             Format::Trc => Box::<trc::Reader>::default(),
             Format::Csv => Box::<csv::Reader>::default(),
+            #[cfg(feature = "blf")]
+            Format::Blf => {
+                let reader = crate::blf::Reader::with_name(input, name.clone())?;
+                return Ok(Self::with_source(Source::Blf(Box::new(reader)), name));
+            }
+            #[cfg(not(feature = "blf"))]
+            Format::Blf => return Err(crate::writer::no_blf()),
             Format::Printer => {
                 return Err(Error::new(
                     ErrorKind::Unsupported,
@@ -81,22 +101,43 @@ impl LogReader {
                 ));
             }
         };
-        Ok(Self {
+        let lines = Lines {
             input: Box::new(BufReader::new(input)),
             decoder,
-            name,
             line: Vec::new(),
             line_number: 0,
+        };
+        Ok(Self::with_source(Source::Text(lines), name))
+    }
+
+    fn with_source(source: Source, name: String) -> Self {
+        Self {
+            source,
+            name,
             skipped: 0,
+            other_objects: 0,
             done: false,
-        })
+        }
     }
 
-    /// How many lines were skipped so far because they are malformed.
+    /// How many lines were skipped so far because they are malformed. In a BLF file, how
+    /// many messages, and other places where it is damaged.
     pub fn skipped_lines(&self) -> u64 {
-        self.skipped
+        match &self.source {
+            Source::Text(_) => self.skipped,
+            #[cfg(feature = "blf")]
+            Source::Blf(reader) => self.skipped + reader.damaged(),
+        }
     }
 
+    /// How many objects of a BLF file were passed over so far because they are no CAN
+    /// messages, but such as LIN messages or comments. `blf::Reader` has them.
+    pub fn other_objects(&self) -> u64 {
+        self.other_objects
+    }
+}
+
+impl Lines {
     /// Reads the next line, or the start of one that is too long. `false` at the end.
     fn read_line(&mut self) -> io::Result<bool> {
         self.line.clear();
@@ -110,22 +151,35 @@ impl LogReader {
     }
 }
 
-impl Iterator for LogReader {
-    type Item = Result<Message>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while !self.done {
-            match self.read_line() {
-                Ok(true) => {}
-                Ok(false) => {
-                    self.done = true;
-                    break;
+impl LogReader {
+    /// The next message, or `None` at the end.
+    fn advance(&mut self) -> Result<Option<Message>> {
+        match &mut self.source {
+            Source::Text(lines) => lines.next_message(&self.name, &mut self.skipped),
+            #[cfg(feature = "blf")]
+            Source::Blf(reader) => {
+                while let Some(object) = reader.next_object()? {
+                    match object.message() {
+                        Some(Ok(msg)) => return Ok(Some(msg)),
+                        Some(Err(e)) => {
+                            self.skipped += 1;
+                            log::warn!("{}: skipped, as {}", self.name, e.message());
+                        }
+                        None => self.other_objects += 1,
+                    }
                 }
-                Err(e) => {
-                    self.done = true;
-                    return Some(Err(failed(&self.name, "reading failed", e)));
-                }
+                Ok(None)
             }
+        }
+    }
+}
+
+impl Lines {
+    fn next_message(&mut self, name: &str, skipped: &mut u64) -> Result<Option<Message>> {
+        while self
+            .read_line()
+            .map_err(|e| failed(name, "reading failed", e))?
+        {
             // Dates may contain umlauts in any encoding. All else is ASCII.
             let line = String::from_utf8_lossy(&self.line);
             let line = line.trim_start_matches('\u{FEFF}').trim();
@@ -133,21 +187,31 @@ impl Iterator for LogReader {
                 continue;
             }
             match self.decoder.line(line) {
-                Ok(Some(msg)) => return Some(Ok(msg)),
+                Ok(Some(msg)) => return Ok(Some(msg)),
                 Ok(None) => {}
                 Err(LineError::Skip(why)) => {
-                    self.skipped += 1;
-                    let (name, number) = (&self.name, self.line_number);
-                    log::warn!("{name}, line {number}: skipped, as {why}");
+                    *skipped += 1;
+                    log::warn!("{name}, line {}: skipped, as {why}", self.line_number);
                 }
                 Err(LineError::Fatal(e)) => {
-                    self.done = true;
-                    let message = format!("{}: {}", self.name, e.message());
-                    return Some(Err(Error::new(e.kind(), message)));
+                    return Err(Error::new(e.kind(), format!("{name}: {}", e.message())));
                 }
             }
         }
-        None
+        Ok(None)
+    }
+}
+
+impl Iterator for LogReader {
+    type Item = Result<Message>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let result = self.advance().transpose();
+        self.done = !matches!(result, Some(Ok(_)));
+        result
     }
 }
 

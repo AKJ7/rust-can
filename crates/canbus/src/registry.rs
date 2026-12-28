@@ -64,15 +64,63 @@ const BUILTIN: &[Builtin] = &[
         #[cfg(feature = "tokio")]
         open_async: None,
     },
+    #[cfg(all(feature = "gvret", any(unix, windows)))]
+    Builtin {
+        name: "gvret",
+        open: crate::serial::gvret::open,
+        #[cfg(feature = "tokio")]
+        open_async: None,
+    },
+    #[cfg(all(feature = "robotell", any(unix, windows)))]
+    Builtin {
+        name: "robotell",
+        open: crate::serial::robotell::open,
+        #[cfg(feature = "tokio")]
+        open_async: None,
+    },
+    #[cfg(all(feature = "seeedstudio", any(unix, windows)))]
+    Builtin {
+        name: "seeedstudio",
+        open: crate::serial::seeed::open_seeedstudio,
+        #[cfg(feature = "tokio")]
+        open_async: None,
+    },
+    #[cfg(all(feature = "serial", any(unix, windows)))]
+    Builtin {
+        name: "serial",
+        open: crate::serial::framed::open,
+        #[cfg(feature = "tokio")]
+        open_async: None,
+    },
+    #[cfg(all(feature = "slcan", any(unix, windows)))]
+    Builtin {
+        name: "slcan",
+        open: crate::serial::slcan::open,
+        #[cfg(feature = "tokio")]
+        open_async: None,
+    },
+    #[cfg(all(feature = "usbcan_analyzer", any(unix, windows)))]
+    Builtin {
+        name: "usbcan_analyzer",
+        open: crate::serial::seeed::open_usbcan_analyzer,
+        #[cfg(feature = "tokio")]
+        open_async: None,
+    },
 ];
 
 /// Every backend this crate has, whether or not its cargo feature is on. Each feature
 /// has its backend's name.
 const FEATURES: &[&str] = &[
+    "gvret",
     "kvaser",
     "pcan",
+    "robotell",
+    "seeedstudio",
+    "serial",
+    "slcan",
     "socketcan",
     "socketcand",
+    "usbcan_analyzer",
     "vector",
     "virtual",
 ];
@@ -88,7 +136,6 @@ const PLANNED: &[&str] = &[
     "elm327_vpw",
     "etas",
     "gs_usb",
-    "gvret",
     "iscan",
     "ixxat",
     "j1708",
@@ -102,18 +149,13 @@ const PLANNED: &[&str] = &[
     "panda",
     "panda_udp",
     "plin",
-    "robotell",
     "rp1210",
-    "seeedstudio",
-    "serial",
-    "slcan",
     "systec",
     "toomoss",
     "tosun",
     "tosun_lin",
     "udp_multicast",
     "usb2can",
-    "usbcan_analyzer",
     "vector_lin",
     "zlg",
 ];
