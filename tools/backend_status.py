@@ -24,6 +24,12 @@ BACKENDS = {
     "pcan": ("Windows, Linux, macOS", "a simulated PCAN-Basic"),
     "kvaser": ("Windows, Linux", "a simulated CANlib"),
     "vector": ("Windows", "a simulated XL Driver Library"),
+    "j2534": ("Windows", "a simulated J2534 driver"),
+    "rp1210": ("Windows", "a simulated RP1210 driver"),
+    "plin": ("Windows", "a simulated PLIN-API"),
+    "kvaser_lin": ("Windows, Linux", "a simulated LINlib"),
+    "vector_lin": ("Windows", "a simulated XL Driver Library"),
+    "tosun_lin": ("Windows, Linux", "a simulated libTSCAN"),
     "slcan": ("Every system", "a simulated adapter"),
     "serial": ("Every system", "a simulated adapter"),
     "robotell": ("Every system", "a simulated adapter"),
@@ -50,7 +56,7 @@ def passed(log: pathlib.Path) -> bool:
     text = log.read_text(encoding="utf-8", errors="replace")
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)
     results = re.findall(r"^test result: (\w+)", text, re.MULTILINE)
-    suite = r"\S+" if log.name.split(".")[0] in RECEIVE_ONLY else r"(\S+::)?conformance::\S+"
+    suite = r"\S+" if log.name.split(".")[0] in RECEIVE_ONLY else r"(\S+::)?(lin_)?conformance::\S+"
     ran = re.search(rf"^test {suite} \.\.\. ok$", text, re.MULTILINE)
     return bool(ran) and bool(results) and all(r == "ok" for r in results)
 

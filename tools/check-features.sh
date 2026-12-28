@@ -5,7 +5,8 @@ set -eu
 cd "$(dirname "$0")/.."
 
 export RUSTFLAGS="${RUSTFLAGS:--D warnings}"
-for features in "" virtual socketcan socketcand pcan kvaser vector slcan serial robotell \
+for features in "" virtual socketcan socketcand pcan kvaser vector j2534 rp1210 j2534,rp1210 \
+    lin lin,socketcan plin kvaser_lin vector_lin tosun_lin kvaser,kvaser_lin vector,vector_lin slcan serial robotell \
     seeedstudio usbcan_analyzer gvret gs_usb cantact canalystii panda usb udp_multicast \
     canexplorer_remote canexplorer_remote,tls tls panda_udp ffi tokio futures conformance \
     socketcan,tokio ffi,tokio slcan,tokio conformance,tokio socketcand,slcan; do

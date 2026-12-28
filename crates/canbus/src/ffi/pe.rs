@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-const I386: u16 = 0x014C;
+pub(crate) const I386: u16 = 0x014C;
 const ARM: u16 = 0x01C4;
 const AMD64: u16 = 0x8664;
 const ARM64: u16 = 0xAA64;
@@ -51,6 +51,19 @@ fn machine(file: &mut (impl Read + Seek)) -> Option<u16> {
     file.read_exact(&mut header).ok()?;
     let machine = header.strip_prefix(b"PE\0\0")?;
     Some(u16::from_le_bytes([machine[0], machine[1]]))
+}
+
+/// Whether the file is a 32-bit x86 library, and this program can't load those itself.
+#[cfg_attr(not(any(feature = "j2534", feature = "rp1210")), allow(dead_code))]
+pub(crate) fn needs_32_bit_process(path: &Path) -> bool {
+    let theirs = File::open(path).ok().and_then(|mut f| machine(&mut f));
+    theirs == Some(I386) && OURS != theirs
+}
+
+/// This program's own machine type; 0 where Windows doesn't run.
+#[cfg_attr(not(any(feature = "j2534", feature = "rp1210")), allow(dead_code))]
+pub(crate) fn own_machine() -> u16 {
+    if cfg!(windows) { OURS.unwrap_or(0) } else { 0 }
 }
 
 /// Why this program can't load the DLL at `path`, if it is one for another processor.

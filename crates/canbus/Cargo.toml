@@ -31,6 +31,20 @@ pcan = ["ffi"]
 kvaser = ["ffi"]
 # Vector adapters, through the XL Driver Library (canbus::vector). Windows only
 vector = ["ffi"]
+# Vehicle diagnostic adapters with a SAE J2534 driver (canbus::passthru::j2534),
+j2534 = ["ffi", "windows-sys?/Win32_System_Registry"]
+# or a TMC RP1210 one (canbus::passthru::rp1210)
+rp1210 = ["ffi"]
+# LIN: buses, frames and schedules (canbus::lin). On Linux also sllin's SocketCAN interfaces
+lin = []
+# PEAK's LIN adapters, through the PLIN-API. Windows only
+plin = ["lin", "ffi"]
+# Kvaser's, through LINlib
+kvaser_lin = ["lin", "ffi"]
+# Vector's, through the XL Driver Library. Windows only
+vector_lin = ["lin", "vector"]
+# TOSUN's, through libTSCAN
+tosun_lin = ["lin", "ffi"]
 # Adapters that look like a serial port (canbus::serial): Lawicel's text protocol,
 slcan = ["dep:serialport"]
 # python-can's protocol for serial lines,

@@ -25,6 +25,7 @@ In code, the crate is called `canbus`.
   files. With the `tokio` feature, every bus is also async.
 - **`rust-can-io`** reads and writes log files: BLF, ASC, candump, TRC and CSV.
 - **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
+- **`rust-can-bridge32`** runs 32-bit J2534 and RP1210 drivers for 64-bit programs.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
 
 ## Recording and sending
@@ -71,6 +72,31 @@ for channel in detect(&DetectOptions::default()).channels() {
 
 The report also says why a backend found nothing, such as a missing driver.
 
+## LIN
+
+Many adapters have LIN channels. `canbus::lin` has them as they are: headers, responses,
+checksums and schedules.
+
+```rust
+let bus: Arc<dyn LinBus> = lin::open(&BusConfig::new("plin", "1@master"))?.into();
+let slot = Duration::from_millis(20);
+let schedule = Schedule::new()
+    .publish(LinFrame::new(LinId::new(0x10)?, &[1, 2])?, slot)
+    .header(LinId::new(0x11)?, None, slot);
+let task = schedule.run(&bus)?;
+while let Some(msg) = bus.recv(None)? {
+    println!("{:?}", msg.frame);
+}
+```
+
+`canbus::open` opens the same channels as a CAN bus, with LIN shown as CAN frames as Linux's
+`sllin` driver does. BLF files can hold LIN messages too.
+
+## Python
+
+[python/](python) is a plugin for python-can: its programs can then use the backends here,
+such as `interface="rust_pcan"`, and read and write log files faster.
+
 ## Speed
 
 Reading a BLF file of 1000 MB with 88 million messages takes 4.2 s, which is 21 million
@@ -93,6 +119,12 @@ are on by default.
 | `pcan` | Windows, Linux, macOS | simulated | a simulated PCAN-Basic |
 | `kvaser` | Windows, Linux | simulated | a simulated CANlib |
 | `vector` | Windows | simulated | a simulated XL Driver Library |
+| `j2534` | Windows | simulated | a simulated J2534 driver |
+| `rp1210` | Windows | simulated | a simulated RP1210 driver |
+| `plin` | Windows | simulated | a simulated PLIN-API |
+| `kvaser_lin` | Windows, Linux | simulated | a simulated LINlib |
+| `vector_lin` | Windows | simulated | a simulated XL Driver Library |
+| `tosun_lin` | Windows, Linux | simulated | a simulated libTSCAN |
 | `slcan` | Every system | simulated | a simulated adapter |
 | `serial` | Every system | simulated | a simulated adapter |
 | `robotell` | Every system | simulated | a simulated adapter |
@@ -113,9 +145,10 @@ are on by default.
 - **experimental:** neither.
 
 Another crate can add a backend with `canbus::register`. The `ffi` feature helps with
-those that need a vendor's library, as `pcan`, `kvaser` and `vector` do: it is loaded when
-a bus opens, so nothing has to be installed to build. To use one of those three, install
-the vendor's driver. [tests/sim-demo](tests/sim-demo) is a complete example of a backend,
+those that need a vendor's library, as `pcan`, `kvaser`, `vector` and the LIN backends do: it
+is loaded when a bus opens, so nothing has to be installed to build. To use one of those,
+install the vendor's driver. Most J2534 and RP1210 drivers are 32-bit, and run in
+[rust-can-bridge32](crates/canbus-bridge) for 64-bit programs. [tests/sim-demo](tests/sim-demo) is a complete example of a backend,
 with a simulated library to test against.
 
 ## Testing
@@ -125,6 +158,7 @@ cargo test --workspace --all-features
 tools/test-vcan.sh        # SocketCAN and socketcand; Linux with the vcan module
 tools/check-features.sh   # every feature builds alone
 tools/check_logs.py check # log files, against python-can (pip install python-can)
+cd python && maturin develop && pytest    # the Python package; see its README
 ```
 
 Some tests need another program, and are skipped without it. `CANBUS_TEST_PYTHON` names a

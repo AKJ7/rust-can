@@ -1,0 +1,44 @@
+[package]
+name = "rust-can-python"
+description = "The backends and log files of rust-can for python-can"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["AKJ7 <akj123429@gmail.com>"]
+license = "MIT"
+repository = "https://github.com/AKJ7/rust-can"
+# Only on PyPI
+publish = false
+
+# On its own, as an extension module can't be linked like the other crates: their tests
+# would need Python.
+[workspace]
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+# Every backend, as people who install this can't choose any later.
+canbus = { package = "rust-can", path = "../crates/canbus", default-features = false, features = [
+    "virtual", "socketcan", "socketcand", "pcan", "kvaser", "vector", "j2534", "rp1210", "plin",
+    "kvaser_lin", "vector_lin", "tosun_lin", "slcan", "serial", "robotell", "seeedstudio",
+    "usbcan_analyzer", "gvret", "gs_usb", "cantact", "canalystii", "panda", "udp_multicast",
+    "canexplorer_remote", "tls", "panda_udp",
+] }
+canbus-io = { package = "rust-can-io", path = "../crates/canbus-io", features = ["blf", "gz"] }
+log = "0.4"
+# python-can needs Python 3.9, which is at its end
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+pyo3-log = "0.13.5"
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+strip = true

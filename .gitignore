@@ -1,2 +1,9 @@
 /target
 docs/roadmap
+/python/rust_can/*.so
+/python/rust_can/*.pyd
+/python/rust_can/*.exe
+__pycache__
+/python/target
+/python/dist
+.pytest_cache

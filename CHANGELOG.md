@@ -3,6 +3,33 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor
 version may break existing code. All crates share their version.
 
+## Unreleased
+
+Nothing here has been tested on a real adapter or with a vendor's driver.
+
+- **Pass-thru devices:** two backends for vehicle diagnostic adapters, through the driver
+  that comes with them. Windows only.
+  - `j2534`: SAE J2534-1 (04.04).
+  - `rp1210`: TMC RP1210.
+  - The new crate `rust-can-bridge32` runs 32-bit drivers for 64-bit programs. Its protocol
+    for J2534 is that of CANExplorer's bridge.
+- **LIN:** `canbus::lin` has the `LinBus` trait, with headers, responses, checksums and
+  errors as they are, and `Schedule`, which sends from a thread. `LinAsCan` shows LIN as CAN
+  frames, as Linux's `sllin` driver does, and `canbus::open` uses it.
+  - `plin`: PEAK, through PLIN-API. Windows only.
+  - `kvaser_lin`: Kvaser, through LINlib.
+  - `vector_lin`: Vector, through the XL Driver Library. Windows only.
+  - `tosun_lin`: TOSUN, through libTSCAN. Slaves only listen.
+  - `Sllin` is for the `sllin` driver itself.
+- **LIN in BLF files:** `blf::Object::lin_message` and `LogWriter::write_lin`.
+- **Python:** the package `rust-can-python`, in `python/`, gives python-can programs every
+  backend as `rust_<name>`, and faster readers and writers of log files.
+- `LogReader::open_as` and `LogWriter::create_as` take the format instead of going by the
+  extension, and `LogReader::start` tells when the recording started.
+- `can` has the new backends.
+- Functions in `vendor_library!` can have a `cfg`.
+- Fixed: TRC files with a message more than 213 days after the start couldn't be read.
+
 ## 0.3.0 (2026-12-28)
 
 Many more adapters, log files and a command-line program. As before, nothing has been tested

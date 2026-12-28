@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
+use canbus_core::lin::LinMessage;
 use canbus_core::{Channel, Error, ErrorKind, Listener, Message, Result};
 
 use crate::Format;
@@ -159,6 +160,30 @@ impl LogWriter {
     pub fn create(path: impl AsRef<Path>, options: WriteOptions) -> Result<Self> {
         let path = path.as_ref();
         let (format, compressed) = Format::from_path(path)?;
+        Self::create_file(path, format, compressed, options)
+    }
+
+    /// Creates a file of this format, whatever its extension, replacing one that exists. It
+    /// is compressed if the extension is `gz`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`create`](crate::create).
+    pub fn create_as(
+        path: impl AsRef<Path>,
+        format: Format,
+        options: WriteOptions,
+    ) -> Result<Self> {
+        let path = path.as_ref();
+        Self::create_file(path, format, crate::is_gz(path), options)
+    }
+
+    fn create_file(
+        path: &Path,
+        format: Format,
+        compressed: bool,
+        options: WriteOptions,
+    ) -> Result<Self> {
         if compressed && !cfg!(feature = "gz") {
             return Err(no_gz());
         }
@@ -269,6 +294,26 @@ impl LogWriter {
             #[cfg(feature = "blf")]
             Body::Blf(writer) => writer.message(&mut self.out, msg),
         };
+        self.put_result(result)
+    }
+
+    /// Writes a LIN message. Only BLF files can hold them, along with CAN messages.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`LogWriter::write`].
+    pub fn write_lin(&mut self, msg: &LinMessage) -> Result<()> {
+        let result = match &mut self.body {
+            Body::Text { .. } => Err("only BLF files hold LIN messages"),
+            #[cfg(feature = "blf")]
+            Body::Blf(writer) => writer.lin_message(&mut self.out, msg),
+        };
+        // Not used without BLF.
+        let _ = msg;
+        self.put_result(result)
+    }
+
+    fn put_result(&mut self, result: Result<(), &'static str>) -> Result<()> {
         result
             .map_err(|why| Error::new(ErrorKind::Unsupported, format!("{}: {why}", self.name)))?;
         self.put()

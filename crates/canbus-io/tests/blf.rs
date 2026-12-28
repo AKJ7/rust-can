@@ -425,3 +425,106 @@ fn times_before_1990_are_kept() {
         .collect();
     assert_eq!(times, [5_125_000_001, 6_000_000_000, 5_000_000_000]);
 }
+
+mod lin {
+    use canbus_core::lin::{
+        Checksum, LinError, LinErrorKind, LinEvent, LinFrame, LinId, LinMessage,
+    };
+
+    use super::*;
+
+    fn id(raw: u8) -> LinId {
+        LinId::new(raw).unwrap()
+    }
+
+    fn read(bytes: Vec<u8>) -> Vec<LinMessage> {
+        let mut reader = Reader::new(Cursor::new(bytes)).unwrap();
+        let mut messages = Vec::new();
+        while let Some(object) = reader.next_object().unwrap() {
+            messages.extend(object.lin_message().map(Result::unwrap));
+        }
+        messages
+    }
+
+    #[test]
+    fn round_trip() {
+        let frame = LinFrame::new(id(0x21), &[1, 2, 3]).unwrap();
+        let error = |kind| LinError::new(kind).with_id(id(0x22));
+        let events: Vec<LinEvent> = vec![
+            frame.into(),
+            frame.with_checksum(Checksum::Classic).into(),
+            LinEvent::NoResponse(id(0x23)),
+            error(LinErrorKind::Checksum).with_data(&[4, 5]).into(),
+            error(LinErrorKind::Other(Some(3))).into(),
+            LinError::new(LinErrorKind::Sync).into(),
+            LinEvent::Sleep,
+            LinEvent::WakeUp,
+        ];
+        let path = std::env::temp_dir().join(format!("canbus-io-lin-{}.blf", std::process::id()));
+        let mut log = canbus_io::create(&path).unwrap();
+        let messages: Vec<_> = (0..)
+            .zip(events)
+            .map(|(n, event)| {
+                let msg = LinMessage::new(event, time(START + n)).with_channel(1);
+                match n {
+                    0 => msg.with_direction(Direction::Tx),
+                    _ => msg,
+                }
+            })
+            .collect();
+        for msg in &messages {
+            log.write_lin(msg).unwrap();
+        }
+        // Along with a CAN message.
+        let can = DataFrame::new(canbus_core::id::standard(1).unwrap(), &[1]).unwrap();
+        log.write(&Message::new(can.into(), time(START + 9)))
+            .unwrap();
+        log.finish().unwrap();
+        assert_eq!(read(std::fs::read(&path).unwrap()), messages);
+        let mut reader = canbus_io::read(&path).unwrap();
+        assert_eq!(reader.by_ref().count(), 1);
+        assert_eq!(reader.other_objects(), 8);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn newer_objects() {
+        let mut data = vec![0; 128];
+        data[12] = 2; // the channel
+        data[37..39].copy_from_slice(&[0x10, 2]);
+        data[112..114].copy_from_slice(&[7, 8]);
+        let frame = LinFrame::new(id(0x10), &[7, 8]).unwrap();
+        data[120] = frame.checksum();
+        data[122] = 1;
+        let mut bytes = file_header();
+        let mut contents = object(57, 0, &data);
+        contents.extend(object(60, 1, &data));
+        contents.extend(object(58, 2, &data[..40]));
+        bytes.extend(container(0, &contents));
+        let messages = read(bytes);
+        assert_eq!(messages[0].frame, frame.into());
+        assert_eq!(messages[0].direction, Direction::Tx);
+        assert_eq!(messages[0].channel, Some(Channel::Index(1)));
+        let error = LinError::new(LinErrorKind::Checksum).with_id(id(0x10));
+        assert_eq!(messages[1].frame, error.with_data(&[7, 8]).into());
+        assert_eq!(messages[2].frame, LinEvent::NoResponse(id(0x10)));
+    }
+
+    #[test]
+    fn malformed_and_other_formats() {
+        let mut bytes = file_header();
+        bytes.extend(container(0, &object(11, 0, &[1, 0, 5, 8, 1, 2])));
+        let mut reader = Reader::new(Cursor::new(bytes)).unwrap();
+        let object = reader.next_object().unwrap().unwrap();
+        let err = object.lin_message().unwrap().unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidInput);
+
+        let output = Cursor::new(Vec::new());
+        let mut log = LogWriter::new(Format::Asc, output, WriteOptions::new()).unwrap();
+        let msg = LinMessage::new(LinEvent::WakeUp, time(START));
+        assert_eq!(
+            log.write_lin(&msg).unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+    }
+}

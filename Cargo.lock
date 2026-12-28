@@ -1148,6 +1148,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-can-bridge32"
+version = "0.3.0"
+dependencies = [
+ "rust-can",
+ "sim-core",
+ "sim-j2534",
+ "sim-rp1210",
+]
+
+[[package]]
 name = "rust-can-cli"
 version = "0.3.0"
 dependencies = [
@@ -1444,7 +1454,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "sim-j2534"
+version = "0.3.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
 name = "sim-kvaser"
+version = "0.3.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-kvaser-lin"
 version = "0.3.0"
 dependencies = [
  "rust-can",
@@ -1462,7 +1490,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "sim-plin"
+version = "0.3.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-rp1210"
+version = "0.3.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-tosun"
+version = "0.3.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
 name = "sim-vector"
+version = "0.3.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-vector-lin"
 version = "0.3.0"
 dependencies = [
  "rust-can",

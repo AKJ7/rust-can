@@ -32,6 +32,12 @@ pub(crate) type Line = Result<Option<Message>, LineError>;
 pub(crate) trait Decoder: Send {
     /// Reads a line, which has no line break and no spaces around it, and is not empty.
     fn line(&mut self, line: &str) -> Line;
+
+    /// When the recording started, in nanoseconds since the Unix epoch. 0 if the lines so
+    /// far don't tell.
+    fn start(&self) -> u64 {
+        0
+    }
 }
 
 /// Writes one format.

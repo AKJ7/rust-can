@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
-use canbus_core::{Error, ErrorKind, Message, Result};
+use canbus_core::{Error, ErrorKind, Message, Result, Timestamp, TimestampSource};
 
 use crate::Format;
 use crate::text::{Decoder, LineError};
@@ -59,6 +59,21 @@ impl LogReader {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let (format, compressed) = Format::from_path(path)?;
+        Self::open_file(path, format, compressed)
+    }
+
+    /// Opens a file of this format, whatever its extension. It is compressed if that is
+    /// `gz`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](crate::read).
+    pub fn open_as(path: impl AsRef<Path>, format: Format) -> Result<Self> {
+        let path = path.as_ref();
+        Self::open_file(path, format, crate::is_gz(path))
+    }
+
+    fn open_file(path: &Path, format: Format, compressed: bool) -> Result<Self> {
         let name = path.display().to_string();
         let file = File::open(path).map_err(|e| failed(&name, "can't open it", e))?;
         let input: Box<dyn Read + Send> = if compressed {
@@ -117,6 +132,21 @@ impl LogReader {
             skipped: 0,
             other_objects: 0,
             done: false,
+        }
+    }
+
+    /// When the recording started, if what was read of the file so far tells. Messages'
+    /// times are later than this by what the file has as their time.
+    ///
+    /// Always `None` for the formats whose times count from no start, which are candump and
+    /// CSV.
+    pub fn start(&self) -> Option<Timestamp> {
+        match &self.source {
+            Source::Text(lines) => Some(lines.decoder.start())
+                .filter(|start| *start != 0)
+                .map(|start| Timestamp::from_nanos(start, TimestampSource::Unknown)),
+            #[cfg(feature = "blf")]
+            Source::Blf(reader) => reader.header().start,
         }
     }
 

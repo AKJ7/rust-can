@@ -32,6 +32,10 @@
 //! - `socketcand`: the `socketcand` module, a client for socketcand servers.
 //! - `pcan`, `kvaser`, `vector`: the modules of the same names, for those vendors'
 //!   adapters. Their libraries are loaded when a bus opens, not needed to build.
+//! - `j2534`, `rp1210`: the `passthru` module, for vehicle diagnostic adapters with one of
+//!   those standard drivers.
+//! - `plin`, `kvaser_lin`, `vector_lin`, `tosun_lin`: LIN adapters, for the `lin` module.
+//!   `lin` alone has the module without them, for adapters of Linux's `sllin` driver.
 //! - `slcan`, `serial`, `robotell`, `seeedstudio`, `usbcan_analyzer`, `gvret`: the
 //!   `serial` module, for adapters that look like a serial port.
 //! - `gs_usb`, `cantact`, `canalystii`, `panda`: the `usb` module, for USB adapters with an
@@ -55,9 +59,13 @@ pub mod detect;
 pub mod ffi;
 #[cfg(all(feature = "kvaser", any(unix, windows)))]
 pub mod kvaser;
+#[cfg(all(feature = "lin", any(unix, windows)))]
+pub mod lin;
 mod notifier;
 #[cfg(feature = "panda_udp")]
 pub mod panda_udp;
+#[cfg(all(any(feature = "j2534", feature = "rp1210"), any(unix, windows)))]
+pub mod passthru;
 #[cfg(all(feature = "pcan", any(unix, windows)))]
 pub mod pcan;
 mod periodic;
@@ -98,8 +106,16 @@ pub mod udp_multicast;
 pub mod usb;
 #[cfg(all(feature = "vector", any(unix, windows)))]
 pub mod vector;
+#[allow(dead_code)] // no backend needs all of it
 #[cfg(all(
-    any(feature = "kvaser", feature = "pcan", feature = "vector"),
+    any(
+        feature = "j2534",
+        feature = "kvaser",
+        feature = "lin",
+        feature = "pcan",
+        feature = "rp1210",
+        feature = "vector"
+    ),
     any(unix, windows)
 ))]
 mod vendor;

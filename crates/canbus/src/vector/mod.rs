@@ -24,6 +24,8 @@
 //!   when the last message was received, and asks for an update.
 //! - **Bus-off:** setting [`BusState::Active`] restarts the controller.
 
+#[cfg(feature = "vector_lin")]
+pub(crate) mod lin;
 mod sys;
 
 use std::ffi::CString;
@@ -347,7 +349,9 @@ impl VectorBus {
         let channel = select(&driver, config, &app)?;
 
         let want_access = config.listen_only || !matches!(speed, Speed::AsIs);
-        let (mut port, access) = driver.open_port(&app, channel.mask, want_access, size, fd)?;
+        let bus_type = sys::BUS_TYPE_CAN;
+        let (mut port, access) =
+            driver.open_port(&app, channel.mask, want_access, size, bus_type, fd)?;
         let event = port.set_notification();
         let failed = |doing| {
             let driver = &port.driver;
@@ -688,6 +692,7 @@ mod tests {
             data_bitrate,
             segments: [[11, 4], [7, 2]],
             fd,
+            buses: 1,
         }
     }
 

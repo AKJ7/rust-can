@@ -1,0 +1,63 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "rust-can-python"
+description = "The CAN and LIN backends and fast log files of rust-can, as a plugin for python-can"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["python-can>=4.6,<5"]
+dynamic = ["version"]
+keywords = ["can", "can-bus", "canfd", "lin", "automotive", "python-can"]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: System :: Hardware",
+]
+
+[project.urls]
+Repository = "https://github.com/AKJ7/rust-can"
+
+[dependency-groups]
+dev = ["pytest", "parameterized", "msgpack"]
+
+# python-can finds the interfaces here. tests/test_plugin.py checks that none is missing.
+[project.entry-points."can.interface"]
+rust_canalystii = "rust_can.interfaces:RustCANalystIIBus"
+rust_canexplorer_remote = "rust_can.interfaces:RustCANExplorerRemoteBus"
+rust_cantact = "rust_can.interfaces:RustCantactBus"
+rust_gs_usb = "rust_can.interfaces:RustGsUsbBus"
+rust_gvret = "rust_can.interfaces:RustGvretBus"
+rust_j2534 = "rust_can.interfaces:RustJ2534Bus"
+rust_kvaser = "rust_can.interfaces:RustKvaserBus"
+rust_kvaser_lin = "rust_can.interfaces:RustKvaserLinBus"
+rust_panda = "rust_can.interfaces:RustPandaBus"
+rust_panda_udp = "rust_can.interfaces:RustPandaUdpBus"
+rust_pcan = "rust_can.interfaces:RustPcanBus"
+rust_plin = "rust_can.interfaces:RustPlinBus"
+rust_robotell = "rust_can.interfaces:RustRobotellBus"
+rust_rp1210 = "rust_can.interfaces:RustRP1210Bus"
+rust_seeedstudio = "rust_can.interfaces:RustSeeedstudioBus"
+rust_serial = "rust_can.interfaces:RustSerialBus"
+rust_slcan = "rust_can.interfaces:RustSlcanBus"
+rust_socketcan = "rust_can.interfaces:RustSocketcanBus"
+rust_socketcand = "rust_can.interfaces:RustSocketcandBus"
+rust_tosun_lin = "rust_can.interfaces:RustTosunLinBus"
+rust_udp_multicast = "rust_can.interfaces:RustUdpMulticastBus"
+rust_usbcan_analyzer = "rust_can.interfaces:RustUsbCanAnalyzerBus"
+rust_vector = "rust_can.interfaces:RustVectorBus"
+rust_vector_lin = "rust_can.interfaces:RustVectorLinBus"
+rust_virtual = "rust_can.interfaces:RustVirtualBus"
+
+[tool.maturin]
+module-name = "rust_can._native"
+features = ["pyo3/extension-module"]
+exclude = ["**/__pycache__/**"]
+# Only there when building for Windows; see .github/workflows/release.yml
+include = [{ path = "rust_can/rust-can-bridge32.exe", format = "wheel" }]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

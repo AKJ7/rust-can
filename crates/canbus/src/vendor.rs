@@ -33,11 +33,11 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What reading the driver's queue gave.
 #[derive(Debug)]
-pub(crate) enum Reading {
-    Message(Message),
+pub(crate) enum Reading<M = Message> {
+    Message(M),
     /// A message, but others before it were lost.
     #[cfg_attr(not(any(feature = "kvaser", feature = "vector")), allow(dead_code))]
-    AfterLoss(Message),
+    AfterLoss(M),
     /// Something that is not for the program. There may be more.
     #[cfg_attr(not(any(feature = "pcan", feature = "vector")), allow(dead_code))]
     Skip,
@@ -51,36 +51,48 @@ pub(crate) enum Reading {
 /// Lets one thread at a time receive from the driver, while others wait for their turn
 /// no longer than they would for a message. Otherwise, one thread could take the event
 /// for a frame that another one waits for.
-#[derive(Debug, Default)]
-pub(crate) struct Receiver {
-    state: Mutex<ReceiverState>,
+#[derive(Debug)]
+pub(crate) struct Receiver<M = Message> {
+    state: Mutex<ReceiverState<M>>,
     free: Condvar,
 }
 
-#[derive(Debug, Default)]
-struct ReceiverState {
+#[derive(Debug)]
+struct ReceiverState<M> {
     busy: bool,
     /// Read, but reported as lost messages first.
-    pending: Option<Message>,
+    pending: Option<M>,
 }
 
-struct Turn<'a>(&'a Receiver);
+impl<M> Default for Receiver<M> {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(ReceiverState {
+                busy: false,
+                pending: None,
+            }),
+            free: Condvar::new(),
+        }
+    }
+}
 
-impl Drop for Turn<'_> {
+struct Turn<'a, M>(&'a Receiver<M>);
+
+impl<M> Drop for Turn<'_, M> {
     fn drop(&mut self) {
         lock(&self.0.state).busy = false;
         self.0.free.notify_one();
     }
 }
 
-impl Receiver {
+impl<M> Receiver<M> {
     /// Receives the next message. `read` waits for a message no longer than it is told,
     /// and is only called by one thread at a time.
     pub(crate) fn recv(
         &self,
         timeout: Option<Duration>,
-        mut read: impl FnMut(Duration) -> Result<Reading>,
-    ) -> Result<Option<Message>> {
+        mut read: impl FnMut(Duration) -> Result<Reading<M>>,
+    ) -> Result<Option<M>> {
         // A timeout too long to represent is the same as none.
         let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
         let Some(_turn) = self.turn(deadline) else {
@@ -115,7 +127,7 @@ impl Receiver {
         }
     }
 
-    fn turn(&self, deadline: Option<Instant>) -> Option<Turn<'_>> {
+    fn turn(&self, deadline: Option<Instant>) -> Option<Turn<'_, M>> {
         let mut state = lock(&self.state);
         while state.busy {
             state = if let Some(deadline) = deadline {
@@ -136,6 +148,18 @@ impl Receiver {
         state.busy = true;
         Some(Turn(self))
     }
+}
+
+/// How long to wait before looking again, for drivers that can't wait for a message.
+const POLL_PAUSE: Duration = Duration::from_millis(1);
+
+/// What a `read` for [`Receiver::recv`] returns when a driver without an event had nothing.
+/// It must not hold the driver's lock, so that others can send meanwhile.
+pub(crate) fn nothing_yet<M>(wait: Duration) -> Reading<M> {
+    if !wait.is_zero() {
+        thread::sleep(wait.min(POLL_PAUSE));
+    }
+    Reading::Empty
 }
 
 /// The error for messages the driver had no room for.

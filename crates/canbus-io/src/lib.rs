@@ -48,6 +48,8 @@
 //! - **Error frames:** candump logs keep the details, ASC and CSV only that there was one, as BLF does here,
 //!   and TRC files here have none.
 //! - **CAN XL** frames can only be printed.
+//! - **LIN:** only BLF files, with [`LogWriter::write_lin`] and
+//!   [`blf::Object::lin_message`]. [`read`] passes over LIN messages.
 //!
 //! # Listening
 //!
@@ -143,6 +145,11 @@ impl Format {
         };
         Ok((format, compressed))
     }
+}
+
+fn is_gz(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("gz"))
 }
 
 /// Opens a log file to read its messages. The extension says the format.

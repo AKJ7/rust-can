@@ -12,7 +12,7 @@
 //! features (CAN FD, own messages) only run when the bus reports the capability.
 //!
 //! With the `tokio` feature, `conformance::asynchronous` has the same for
-//! [`AsyncBus`](crate::AsyncBus).
+//! [`AsyncBus`](crate::AsyncBus), and with `lin`, `conformance::lin` for LIN buses.
 
 // Every check panics on failure; that is how it reports.
 #![allow(clippy::missing_panics_doc)]
@@ -28,6 +28,8 @@ use crate::{
 
 #[cfg(feature = "tokio")]
 pub mod asynchronous;
+#[cfg(all(feature = "lin", any(unix, windows)))]
+pub mod lin;
 
 /// How long a check waits for a frame that should arrive.
 pub const ARRIVAL_TIMEOUT: Duration = Duration::from_secs(2);

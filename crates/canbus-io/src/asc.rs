@@ -85,6 +85,10 @@ impl Decoder for Reader {
         msg.channel = channel.checked_sub(1).map(Channel::Index);
         Ok(Some(msg))
     }
+
+    fn start(&self) -> u64 {
+        self.start
+    }
 }
 
 impl Reader {

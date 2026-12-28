@@ -62,6 +62,10 @@ impl Decoder for Reader {
             Version::V2 => self.message_v2(&tokens),
         }
     }
+
+    fn start(&self) -> u64 {
+        self.start
+    }
 }
 
 impl Reader {
@@ -96,8 +100,7 @@ impl Reader {
 
     /// A time in milliseconds since the start.
     fn time(&self, text: &str) -> Result<Timestamp, LineError> {
-        // Read as seconds, it is 1000 times too much.
-        let time = seconds(text).ok_or("its time is malformed")? / 1000;
+        let time = millis(text).ok_or("its time is malformed")?;
         let time = self.start.saturating_add(time);
         Ok(Timestamp::from_nanos(time, TimestampSource::Unknown))
     }
@@ -177,6 +180,19 @@ impl Reader {
         let direction = get("d").and_then(parse_direction).unwrap_or_default();
         let msg = Message::new(frame, self.time(need("O")?)?).with_direction(direction);
         Ok(Some(with_bus(msg, get("B"))?))
+    }
+}
+
+/// A decimal number of milliseconds in nanoseconds.
+fn millis(text: &str) -> Option<u64> {
+    // Without its last three digits, the whole part is in seconds.
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    match whole.len().checked_sub(3) {
+        Some(end) if whole.is_ascii() => {
+            seconds(&format!("{}.{}{fraction}", &whole[..end], &whole[end..]))
+        }
+        // Read as seconds, it is 1000 times too much.
+        _ => Some(seconds(text)? / 1000),
     }
 }
 
@@ -320,6 +336,24 @@ impl Encoder for Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn milliseconds() {
+        for (text, nanos) in [
+            ("0.1", 100_000),
+            ("12.5", 12_500_000),
+            ("1000", 1_000_000_000),
+            ("17535.4", 17_535_400_000),
+            ("1059.900123", 1_059_900_123),
+            // Longer than nanoseconds of seconds could count.
+            ("1483389946196.9", 1_483_389_946_196_900_000),
+        ] {
+            assert_eq!(millis(text), Some(nanos), "{text}");
+        }
+        for text in ["", ".", "x", "12a4.5", "-1234.5", "1.2.3", "ä123"] {
+            assert_eq!(millis(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn start_times_keep_their_microseconds() {

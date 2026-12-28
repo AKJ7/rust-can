@@ -1,0 +1,22 @@
+[package]
+name = "sim-rp1210"
+description = "A simulated TMC RP1210 driver, to test the rp1210 backend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# The rlib only makes cargo build the library before this package's tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+canbus-core.workspace = true
+sim-core = { path = "../sim-core" }
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["rp1210", "conformance", "tokio"] }
+
+[lints]
+workspace = true

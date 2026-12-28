@@ -76,6 +76,8 @@ pub enum FrameError {
     InvalidDlc(u8),
     /// A CAN XL priority is above 0x7FF.
     InvalidPriority(u16),
+    /// A LIN identifier is above 0x3F.
+    InvalidLinId(u8),
 }
 
 impl fmt::Display for FrameError {
@@ -98,6 +100,7 @@ impl fmt::Display for FrameError {
             }
             Self::InvalidDlc(dlc) => write!(f, "remote frame DLC {dlc} is above 8"),
             Self::InvalidPriority(p) => write!(f, "CAN XL priority {p:#X} is above 0x7FF"),
+            Self::InvalidLinId(id) => write!(f, "LIN identifier {id:#X} is above 0x3F"),
         }
     }
 }

@@ -90,6 +90,25 @@ const BUILTIN: &[Builtin] = &[
     Builtin::new("vector", crate::vector::open)
         .detecting(crate::vector::detect)
         .checking(crate::vector::check),
+    #[cfg(all(feature = "j2534", any(unix, windows)))]
+    Builtin::new("j2534", crate::passthru::j2534::open).detecting(crate::passthru::j2534::detect),
+    #[cfg(all(feature = "rp1210", any(unix, windows)))]
+    Builtin::new("rp1210", crate::passthru::rp1210::open)
+        .detecting(crate::passthru::rp1210::detect),
+    #[cfg(all(feature = "kvaser_lin", any(unix, windows)))]
+    Builtin::new("kvaser_lin", crate::lin::open_as_can).checking(crate::lin::kvaser::check),
+    #[cfg(all(feature = "plin", any(unix, windows)))]
+    Builtin::new("plin", crate::lin::open_as_can)
+        .detecting(crate::lin::plin::detect)
+        .checking(crate::lin::plin::check),
+    #[cfg(all(feature = "tosun_lin", any(unix, windows)))]
+    Builtin::new("tosun_lin", crate::lin::open_as_can)
+        .detecting(crate::lin::tosun::detect)
+        .checking(crate::lin::tosun::check),
+    #[cfg(all(feature = "vector_lin", any(unix, windows)))]
+    Builtin::new("vector_lin", crate::lin::open_as_can)
+        .detecting(crate::vector::lin::detect)
+        .checking(crate::vector::lin::check),
     #[cfg(all(feature = "gvret", any(unix, windows)))]
     Builtin::new("gvret", crate::serial::gvret::open),
     #[cfg(all(feature = "robotell", any(unix, windows)))]
@@ -142,19 +161,25 @@ pub(crate) const FEATURES: &[&str] = &[
     "cantact",
     "gs_usb",
     "gvret",
+    "j2534",
     "kvaser",
+    "kvaser_lin",
     "panda",
     "panda_udp",
     "pcan",
+    "plin",
     "robotell",
+    "rp1210",
     "seeedstudio",
     "serial",
     "slcan",
     "socketcan",
     "socketcand",
+    "tosun_lin",
     "udp_multicast",
     "usbcan_analyzer",
     "vector",
+    "vector_lin",
     "virtual",
 ];
 
@@ -168,21 +193,15 @@ const PLANNED: &[&str] = &[
     "iscan",
     "ixxat",
     "j1708",
-    "j2534",
     "kline_raw",
-    "kvaser_lin",
     "neousys",
     "neovi",
     "nican",
     "nixnet",
-    "plin",
-    "rp1210",
     "systec",
     "toomoss",
     "tosun",
-    "tosun_lin",
     "usb2can",
-    "vector_lin",
     "zlg",
 ];
 

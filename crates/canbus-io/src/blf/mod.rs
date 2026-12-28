@@ -9,12 +9,16 @@
 //! while let Some(object) = file.next_object()? {
 //!     match object.message() {
 //!         Some(msg) => println!("{:?}", msg?),
-//!         None => println!("type {}, {} bytes", object.kind(), object.data().len()),
+//!         None => match object.lin_message() {
+//!             Some(msg) => println!("LIN: {:?}", msg?),
+//!             None => println!("type {}, {} bytes", object.kind(), object.data().len()),
+//!         },
 //!     }
 //! }
 //! # Ok::<(), canbus_core::Error>(())
 //! ```
 
+mod lin;
 mod read;
 mod write;
 
@@ -212,15 +216,18 @@ impl<'a> Object<'a> {
     ///
     /// [`ErrorKind::InvalidInput`] if the object is malformed.
     pub fn message(&self) -> Option<Result<Message>> {
-        self.decode().map(|result| {
-            result.map_err(|e| match e {
-                LineError::Skip(why) => Error::new(
-                    ErrorKind::InvalidInput,
-                    format!("a BLF object of type {} is malformed: {why}", self.kind),
-                ),
-                LineError::Fatal(e) => e,
-            })
-        })
+        self.decode()
+            .map(|result| result.map_err(|e| self.malformed(e)))
+    }
+
+    fn malformed(&self, e: LineError) -> Error {
+        match e {
+            LineError::Skip(why) => Error::new(
+                ErrorKind::InvalidInput,
+                format!("a BLF object of type {} is malformed: {why}", self.kind),
+            ),
+            LineError::Fatal(e) => e,
+        }
     }
 
     fn decode(&self) -> Option<Result<Message, LineError>> {

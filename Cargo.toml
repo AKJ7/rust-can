@@ -3,13 +3,20 @@ resolver = "3"
 members = [
     "crates/canbus-core",
     "crates/canbus",
+    "crates/canbus-bridge",
     "crates/canbus-cli",
     "crates/canbus-io",
     "tests/sim-core",
     "tests/sim-demo",
+    "tests/sim-j2534",
     "tests/sim-kvaser",
+    "tests/sim-kvaser-lin",
     "tests/sim-pcan",
+    "tests/sim-plin",
+    "tests/sim-rp1210",
+    "tests/sim-tosun",
     "tests/sim-vector",
+    "tests/sim-vector-lin",
 ]
 
 [workspace.package]

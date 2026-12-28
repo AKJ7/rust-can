@@ -16,7 +16,7 @@
 
 mod event;
 mod library;
-mod pe;
+pub(crate) mod pe;
 
 pub use event::EventWaiter;
 pub use library::{Cache, Library, LibrarySpec};
@@ -95,7 +95,9 @@ macro_rules! vendor_library {
             pub library: $crate::ffi::Library,
         }
 
-        #[allow(unsafe_code)]
+        // Functions may have a `cfg`, which their values need too, or a comment, which those
+        // have no use for.
+        #[allow(unsafe_code, unused_doc_comments)]
         impl $name {
             /// The library, loaded now if it wasn't yet.
             ///
@@ -116,9 +118,9 @@ macro_rules! vendor_library {
                     ::core::result::Result::Ok(Self {
                         // SAFETY: the field's type is the declared signature. That it
                         // is the right one is for the `unsafe` calls to vouch for.
-                        $($rfn: unsafe { library.required(::core::stringify!($rfn)) }?,)*
+                        $($(#[$rmeta])* $rfn: unsafe { library.required(::core::stringify!($rfn)) }?,)*
                         // SAFETY: as above.
-                        $($($ofn: unsafe { library.optional(::core::stringify!($ofn)) },)*)?
+                        $($($(#[$ometa])* $ofn: unsafe { library.optional(::core::stringify!($ofn)) },)*)?
                         library,
                     })
                 })

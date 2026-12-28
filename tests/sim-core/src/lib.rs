@@ -16,6 +16,7 @@ use canbus_core::{ErrorClass, ErrorFrame, Frame, Protocol, ProtocolViolation};
 
 mod event;
 pub use event::Event;
+pub mod lin;
 pub mod testing;
 
 /// How to open a [`Port`].

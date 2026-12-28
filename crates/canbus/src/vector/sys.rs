@@ -16,7 +16,9 @@ pub(super) const ERR_QUEUE_IS_FULL: i16 = 11;
 pub(super) const ERR_INVALID_PORT: i16 = 118;
 pub(super) const ERR_HW_NOT_PRESENT: i16 = 129;
 
-const BUS_TYPE_CAN: u32 = 1;
+pub(super) const BUS_TYPE_CAN: u32 = 1;
+#[cfg(feature = "vector_lin")]
+pub(super) const BUS_TYPE_LIN: u32 = 2;
 /// The interface versions for classic CAN and CAN FD.
 const INTERFACE_VERSION: u32 = 3;
 const INTERFACE_VERSION_FD: u32 = 4;
@@ -74,6 +76,9 @@ union EventData {
     msg: CanMsg,
     /// The state and the transmit and receive error counters.
     chip_state: [u8; 3],
+    /// `s_xl_lin_msg_api`, whose members are packed. See [`LinEvent`].
+    #[cfg(feature = "vector_lin")]
+    lin: [u8; 13],
 }
 
 /// `XLevent`.
@@ -174,6 +179,17 @@ pub(super) struct FdConf {
     pub(super) reserved2: u32,
 }
 
+/// `XLlinStatPar`.
+#[cfg(feature = "vector_lin")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LinParams {
+    pub(super) mode: u32,
+    pub(super) baudrate: i32,
+    pub(super) version: u32,
+    pub(super) reserved: u32,
+}
+
 /// `XLchannelConfig`. The bus parameters are those of `canFD`; for classic CAN, the
 /// nominal bitrate and the mode are in the same places.
 #[repr(C, packed)]
@@ -262,6 +278,16 @@ crate::vendor_library! {
             fn xlCanTransmitEx(
                 port: i32, mask: u64, count: u32, sent: *mut u32, events: *mut FdTxEvent,
             ) -> i16;
+            #[cfg(feature = "vector_lin")]
+            fn xlLinSetChannelParams(port: i32, mask: u64, params: LinParams) -> i16;
+            #[cfg(feature = "vector_lin")]
+            fn xlLinSetDLC(port: i32, mask: u64, lengths: *const u8) -> i16;
+            #[cfg(feature = "vector_lin")]
+            fn xlLinSetSlave(
+                port: i32, mask: u64, id: u8, data: *const u8, len: u8, checksum: u16,
+            ) -> i16;
+            #[cfg(feature = "vector_lin")]
+            fn xlLinSendRequest(port: i32, mask: u64, id: u8, flags: u32) -> i16;
         }
     }
 }
@@ -300,6 +326,8 @@ pub(super) struct ChannelInfo {
     pub(super) segments: [[u8; 2]; 2],
     /// `None` if the adapter doesn't say.
     pub(super) fd: Option<bool>,
+    /// The kinds of bus it can have: bits of `BUS_TYPE_*`.
+    pub(super) buses: u32,
 }
 
 impl From<&ChannelConfig> for ChannelInfo {
@@ -321,6 +349,7 @@ impl From<&ChannelConfig> for ChannelInfo {
             ],
             // The other bits are the kinds of CAN FD.
             fd: (is_can && c.can_op_mode != 0).then_some(c.can_op_mode & !CLASSIC != 0),
+            buses: c.channel_bus_capabilities,
         }
     }
 }
@@ -397,7 +426,7 @@ impl Driver {
         u32::try_from(index).map_err(|_| Status(ERR_HW_NOT_PRESENT))
     }
 
-    /// Opens a port for one channel. Also returns whether it may set up the controller, if
+    /// Opens a port for one channel. `bus_type` is one of `BUS_TYPE_*`. Also returns whether it may set up the controller, if
     /// that was wanted.
     pub(super) fn open_port(
         self,
@@ -405,6 +434,7 @@ impl Driver {
         mask: u64,
         want_access: bool,
         queue_size: u32,
+        bus_type: u32,
         fd: bool,
     ) -> Result<(Port, bool)> {
         let mut handle = -1;
@@ -424,7 +454,7 @@ impl Driver {
                 &raw mut permission,
                 queue_size,
                 version,
-                BUS_TYPE_CAN,
+                bus_type,
             )
         });
         if let Err(status) = status {
@@ -434,6 +464,7 @@ impl Driver {
         let port = Port {
             handle,
             mask,
+            bus_type,
             event: None,
             driver: self,
         };
@@ -503,12 +534,25 @@ pub(super) struct ReceivedEvent {
     pub(super) after_loss: bool,
 }
 
+/// An event of a port for LIN.
+#[cfg(feature = "vector_lin")]
+#[derive(Debug)]
+pub(super) struct LinEvent {
+    /// One of `XL_LIN_*`, which says what is in the bytes.
+    pub(super) tag: u8,
+    pub(super) bytes: [u8; 13],
+    /// As in [`ReceivedEvent`].
+    pub(super) time: u64,
+    pub(super) after_loss: bool,
+}
+
 /// An open port with one channel, which leaves the bus and closes when dropped. It may be
 /// used from any thread.
 #[derive(Debug)]
 pub(super) struct Port {
     handle: i32,
     mask: u64,
+    bus_type: u32,
     /// The library's, which closes it with the port.
     event: Option<EventWaiter>,
     pub(super) driver: Driver,
@@ -552,7 +596,7 @@ impl Port {
 
     pub(super) fn activate(&self) -> Outcome<()> {
         // SAFETY: the port is open.
-        check(unsafe { (self.api().xlActivateChannel)(self.handle, self.mask, BUS_TYPE_CAN, 0) })
+        check(unsafe { (self.api().xlActivateChannel)(self.handle, self.mask, self.bus_type, 0) })
     }
 
     pub(super) fn deactivate(&self) -> Outcome<()> {
@@ -621,6 +665,64 @@ impl Port {
         }
         check(status)?;
         Ok(Some(decode(&event)))
+    }
+
+    /// The same for a port for LIN.
+    #[cfg(feature = "vector_lin")]
+    pub(super) fn receive_lin(&self) -> Outcome<Option<LinEvent>> {
+        // SAFETY: only numbers, for which 0 is valid.
+        let mut event: Event = unsafe { std::mem::zeroed() };
+        let mut count = 1;
+        // SAFETY: the port is open, and there is room for one event, as `count` says.
+        let status = unsafe { (self.api().xlReceive)(self.handle, &raw mut count, &raw mut event) };
+        if status == ERR_QUEUE_IS_EMPTY {
+            return Ok(None);
+        }
+        check(status)?;
+        Ok(Some(LinEvent {
+            tag: event.tag,
+            // SAFETY: only numbers, so any bytes are valid.
+            bytes: unsafe { event.data.lin },
+            time: event.time,
+            after_loss: event.flags & EVENT_FLAG_OVERRUN != 0,
+        }))
+    }
+
+    /// Before going on the bus.
+    #[cfg(feature = "vector_lin")]
+    pub(super) fn set_lin_params(&self, params: LinParams) -> Outcome<()> {
+        let set = self.api().xlLinSetChannelParams.ok_or(NOT_IMPLEMENTED)?;
+        // SAFETY: the port is open.
+        check(unsafe { set(self.handle, self.mask, params) })
+    }
+
+    /// Sets the length of each identifier's response. Before going on the bus.
+    #[cfg(feature = "vector_lin")]
+    pub(super) fn set_lin_lengths(&self, lengths: &[u8; 64]) -> Outcome<()> {
+        let set = self.api().xlLinSetDLC.ok_or(NOT_IMPLEMENTED)?;
+        // SAFETY: the port is open, and there is a length for each of the 64 identifiers.
+        check(unsafe { set(self.handle, self.mask, lengths.as_ptr()) })
+    }
+
+    /// Sets the response that this node gives to an identifier.
+    #[cfg(feature = "vector_lin")]
+    pub(super) fn set_lin_response(
+        &self,
+        id: u8,
+        data: [u8; 8],
+        len: u8,
+        checksum: u16,
+    ) -> Outcome<()> {
+        let set = self.api().xlLinSetSlave.ok_or(NOT_IMPLEMENTED)?;
+        // SAFETY: the port is open, and there are 8 bytes, as the function takes.
+        check(unsafe { set(self.handle, self.mask, id, data.as_ptr(), len, checksum) })
+    }
+
+    #[cfg(feature = "vector_lin")]
+    pub(super) fn send_lin_header(&self, id: u8) -> Outcome<()> {
+        let send = self.api().xlLinSendRequest.ok_or(NOT_IMPLEMENTED)?;
+        // SAFETY: the port is open.
+        check(unsafe { send(self.handle, self.mask, id, 0) })
     }
 
     /// The same for a port for CAN FD.
