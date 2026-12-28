@@ -14,7 +14,7 @@
 //! - [`Message`] is a frame plus what was observed about it: [`Timestamp`],
 //!   [`Channel`] and [`Direction`].
 //! - [`Bus`] sends and receives on one adapter channel; [`Filter`] selects what it
-//!   receives.
+//!   receives. [`AsyncBus`] is its async counterpart.
 //! - [`BitTiming`] and [`BitTimingFd`] describe bus timing, ported from python-can.
 
 #![no_std]
@@ -23,6 +23,7 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+pub mod async_bus;
 pub mod bit_timing;
 pub mod bus;
 pub mod error;
@@ -32,6 +33,7 @@ pub mod frame;
 pub mod id;
 pub mod message;
 
+pub use async_bus::{AsyncBus, BoxFuture, DynAsyncBus};
 pub use bit_timing::{BitTiming, BitTimingError, BitTimingFd, BitrateSegments, Samples, Segments};
 pub use bus::{Bus, BusExt, BusInfo, BusState, Capabilities, Messages};
 pub use error::{Error, ErrorKind, Result};

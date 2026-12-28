@@ -1,9 +1,9 @@
 //! Controller Area Network for Rust: one API over every CAN adapter, in the spirit
 //! of [python-can](https://python-can.readthedocs.io).
 //!
-//! This crate is at an early stage: it has the frame types, bit timing and the
-//! [`Bus`] trait that backends implement, but no backends yet. See the roadmap in
-//! the repository's `docs/roadmap/`.
+//! This crate is at an early stage: it has the frame types, bit timing, the [`Bus`]
+//! trait and opening buses by name ([`open`], [`open_default`]), but the virtual bus is
+//! the only backend yet. Other crates can add theirs with [`register`].
 //!
 //! ```
 //! use canbus::{DataFrame, FdFrame, Frame, id};
@@ -18,10 +18,29 @@
 //!
 //! # Features
 //!
+//! - `virtual` (default): the `virtual_bus` module, a bus inside this process.
+//! - `tokio`: `open_async` and `Threaded`, which make every backend an [`AsyncBus`].
+//! - `futures`: `AsyncBusExt`, with `Stream` and `Sink` adapters.
 //! - `conformance`: the `canbus::conformance` module, the test suite that every
 //!   backend runs.
 
 pub use canbus_core::*;
+
+pub mod config;
+mod registry;
+#[cfg(feature = "futures")]
+mod stream;
+#[cfg(feature = "tokio")]
+mod threaded;
+#[cfg(feature = "virtual")]
+pub mod virtual_bus;
+
+pub use config::{BusConfig, ConfigLoader, FdConfig, Options, Timing, Value};
+pub use registry::{interfaces, open, open_context, open_default, register};
+#[cfg(feature = "futures")]
+pub use stream::{AsyncBusExt, BoxSink};
+#[cfg(feature = "tokio")]
+pub use threaded::{Threaded, open_async};
 
 #[cfg(feature = "conformance")]
 pub mod conformance;

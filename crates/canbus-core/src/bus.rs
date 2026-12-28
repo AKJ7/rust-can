@@ -149,6 +149,14 @@ impl BusInfo {
     }
 }
 
+/// The error of a bus that can't change its state.
+pub(crate) fn unsupported_state(info: &BusInfo, state: BusState) -> Error {
+    Error::new(
+        ErrorKind::Unsupported,
+        alloc::format!("{} can't change its state to {state:?}", info.interface),
+    )
+}
+
 /// A CAN bus: one channel of an adapter, opened.
 ///
 /// # Contract
@@ -215,13 +223,7 @@ pub trait Bus: Send + Sync {
     ///
     /// [`ErrorKind::Unsupported`] if the bus can't, which is the default.
     fn set_state(&self, state: BusState) -> Result<()> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            alloc::format!(
-                "{} can't change its state to {state:?}",
-                self.info().interface
-            ),
-        ))
+        Err(unsupported_state(self.info(), state))
     }
 
     /// Discards frames waiting to be sent. The default does nothing, as in

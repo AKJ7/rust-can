@@ -10,6 +10,9 @@
 //!
 //! Each check panics with a description of what went wrong. Checks for optional
 //! features (CAN FD, own messages) only run when the bus reports the capability.
+//!
+//! With the `tokio` feature, `conformance::asynchronous` has the same for
+//! [`AsyncBus`](crate::AsyncBus).
 
 // Every check panics on failure; that is how it reports.
 #![allow(clippy::missing_panics_doc)]
@@ -21,6 +24,9 @@ use crate::{
     Bus, BusExt as _, Capabilities, DataFrame, Direction, ErrorClass, ErrorFrame, ErrorKind,
     FdFrame, Filter, Frame, Protocol, id,
 };
+
+#[cfg(feature = "tokio")]
+pub mod asynchronous;
 
 /// How long a check waits for a frame that should arrive.
 pub const ARRIVAL_TIMEOUT: Duration = Duration::from_secs(2);

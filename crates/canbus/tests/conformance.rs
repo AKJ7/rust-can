@@ -1,169 +1,59 @@
-//! Runs the conformance suite against a minimal in-process loopback bus, which
-//! stands in for the virtual bus (roadmap item 05) until that exists. It checks the
-//! suite itself, and shows the smallest backend that passes it.
+//! Runs the conformance suites against the virtual bus, directly and through the
+//! threaded async adapter.
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use canbus::conformance::Harness;
-use canbus::{
-    Bus, BusInfo, Capabilities, Direction, Error, ErrorKind, Filter, Frame, Message, Protocol,
-    Result, SoftwareFilters, Timestamp,
-};
+use canbus::conformance::asynchronous::AsyncHarness;
+use canbus::{Bus, BusConfig, DynAsyncBus, FdConfig, open, open_async};
 
-/// One bus's receive queue.
-#[derive(Default)]
-struct Endpoint {
-    queue: Mutex<VecDeque<Message>>,
-    ready: Condvar,
+/// Opens buses by name on a channel of its own, so that tests don't hear each other.
+struct VirtualHarness {
+    config: BusConfig,
 }
 
-impl Endpoint {
-    fn push(&self, msg: Message) {
-        self.queue
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push_back(msg);
-        self.ready.notify_all();
-    }
-}
-
-/// Every bus on one medium receives what the others send.
-#[derive(Default)]
-struct Medium {
-    endpoints: Mutex<Vec<Weak<Endpoint>>>,
-}
-
-struct LoopbackBus {
-    medium: Arc<Medium>,
-    endpoint: Arc<Endpoint>,
-    own_messages: bool,
-    filters: SoftwareFilters,
-    info: BusInfo,
-}
-
-impl LoopbackBus {
-    fn recv_raw(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
-        let deadline = timeout.map(|t| Instant::now() + t);
-        let mut queue = self
-            .endpoint
-            .queue
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        loop {
-            if let Some(msg) = queue.pop_front() {
-                return Ok(Some(msg));
-            }
-            queue = match deadline {
-                None => self
-                    .endpoint
-                    .ready
-                    .wait(queue)
-                    .unwrap_or_else(PoisonError::into_inner),
-                Some(d) => {
-                    let left = d.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        return Ok(None);
-                    }
-                    self.endpoint
-                        .ready
-                        .wait_timeout(queue, left)
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .0
-                }
-            };
-        }
-    }
-}
-
-impl Bus for LoopbackBus {
-    fn info(&self) -> &BusInfo {
-        &self.info
-    }
-
-    fn send(&self, frame: &Frame, _timeout: Option<Duration>) -> Result<()> {
-        self.info.check_send(frame)?;
-        let msg = Message::new(frame.clone(), Timestamp::now());
-        let mut endpoints = self
-            .medium
-            .endpoints
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        endpoints.retain(|e| e.strong_count() > 0);
-        for endpoint in endpoints.iter().filter_map(Weak::upgrade) {
-            if Arc::ptr_eq(&endpoint, &self.endpoint) {
-                if self.own_messages {
-                    endpoint.push(msg.clone().with_direction(Direction::Tx));
-                }
-            } else {
-                endpoint.push(msg.clone());
-            }
-        }
-        Ok(())
-    }
-
-    fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
-        self.filters.recv(timeout, |t| self.recv_raw(t))
-    }
-
-    fn set_filters(&self, filters: &[Filter]) -> Result<()> {
-        self.filters.set(filters, false);
-        Ok(())
-    }
-
-    fn close(self: Box<Self>) -> Result<()> {
-        if Arc::strong_count(&self.endpoint) != 1 {
-            return Err(Error::new(ErrorKind::Operation, "endpoint still shared"));
-        }
-        Ok(())
-    }
-}
-
-struct LoopbackHarness {
-    medium: Arc<Medium>,
-    protocol: Protocol,
-}
-
-impl LoopbackHarness {
-    fn new(protocol: Protocol) -> Self {
+impl VirtualHarness {
+    fn new(fd: bool) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let channel = format!("conformance-{}", NEXT.fetch_add(1, Ordering::Relaxed));
         Self {
-            medium: Arc::default(),
-            protocol,
+            config: BusConfig {
+                fd: fd.then(FdConfig::default),
+                ..BusConfig::virtual_(channel)
+            },
+        }
+    }
+
+    fn config(&self, receive_own_messages: bool) -> BusConfig {
+        BusConfig {
+            receive_own_messages,
+            ..self.config.clone()
         }
     }
 }
 
-impl Harness for LoopbackHarness {
+impl Harness for VirtualHarness {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        let endpoint = Arc::new(Endpoint::default());
-        self.medium
-            .endpoints
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(Arc::downgrade(&endpoint));
-        let mut capabilities = Capabilities::OWN_MESSAGES;
-        if self.protocol >= Protocol::Fd {
-            capabilities |= Capabilities::FD;
-        }
-        Box::new(LoopbackBus {
-            medium: Arc::clone(&self.medium),
-            endpoint,
-            own_messages: receive_own_messages,
-            filters: SoftwareFilters::new(),
-            info: BusInfo::new("loopback", "test", self.protocol).with_capabilities(capabilities),
-        })
+        open(self.config(receive_own_messages)).unwrap()
+    }
+}
+
+impl AsyncHarness for VirtualHarness {
+    async fn open(&self, receive_own_messages: bool) -> Box<dyn DynAsyncBus> {
+        open_async(self.config(receive_own_messages)).await.unwrap()
     }
 }
 
 mod fd {
     use super::*;
 
-    canbus::conformance_tests!(LoopbackHarness::new(Protocol::Fd));
+    canbus::conformance_tests!(VirtualHarness::new(true));
+    canbus::async_conformance_tests!(VirtualHarness::new(true));
 }
 
 mod classic {
     use super::*;
 
-    canbus::conformance_tests!(LoopbackHarness::new(Protocol::Classic));
+    canbus::conformance_tests!(VirtualHarness::new(false));
+    canbus::async_conformance_tests!(VirtualHarness::new(false));
 }
