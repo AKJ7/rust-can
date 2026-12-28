@@ -46,6 +46,7 @@ use socketcan::{
 #[cfg(feature = "tokio")]
 pub use asynchronous::AsyncSocketCanBus;
 
+use crate::detect::{self, DetectOptions, Detected};
 use crate::poll::{self, Interest};
 use crate::{
     Bus, BusConfig, BusInfo, BusState, Capabilities, Channel, CyclicTask, Direction, Error,
@@ -139,6 +140,21 @@ impl TryFrom<&BusConfig> for SocketCanConfig {
         options.finish();
         Ok(result)
     }
+}
+
+/// The computer's CAN interfaces.
+#[allow(clippy::unnecessary_wraps)] // as every backend's
+pub(crate) fn detect(_: &DetectOptions) -> Result<Vec<Detected>> {
+    let interfaces = detect::network_interfaces().into_iter();
+    let detected = interfaces.map(|i| {
+        let description = match (i.product.as_str(), i.driver.as_str()) {
+            ("", "") => "virtual interface".to_owned(),
+            ("", driver) => format!("driver {driver}"),
+            (product, driver) => format!("{product}, driver {driver}"),
+        };
+        Detected::new(BusConfig::new("socketcan", i.name), description)
+    });
+    Ok(detected.collect())
 }
 
 /// The registry's entry point.

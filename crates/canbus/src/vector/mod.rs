@@ -32,6 +32,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
+use crate::detect::{self, DetectOptions, Detected};
 use crate::frame::len_to_dlc;
 use crate::vendor::{self, Clock, RawFrame, Reading, Receiver, lock};
 use crate::{
@@ -648,6 +649,27 @@ fn error_frame(code: Option<u8>) -> ErrorFrame {
     class |= ErrorClass::PROTOCOL;
     class.set(ErrorClass::NO_ACK, violation == ProtocolViolation::Ack);
     ErrorFrame::new(class).with_protocol_violation(violation)
+}
+
+/// The channels of the adapters that are connected, and the virtual ones.
+pub(crate) fn detect(_: &DetectOptions) -> Result<Vec<Detected>> {
+    let driver = Driver::open(None)?;
+    let channels = driver.channels().map_err(|status| {
+        let what = "can't list the channels";
+        driver.error(ErrorKind::Initialization, what, status)
+    })?;
+    let detected = channels.into_iter().map(|channel| {
+        // The number on the adapter stays the same when others are connected.
+        let config = BusConfig::new("vector", channel.hw_channel.to_string());
+        let config = config.with_extra("serial", i64::from(channel.serial));
+        Detected::new(config, format!("{}, S/N {}", channel.name, channel.serial))
+    });
+    Ok(detected.collect())
+}
+
+/// The library. Opening the driver also says whether it is installed properly.
+pub(crate) fn check() -> Result<String> {
+    Ok(detect::library(Driver::open(None)?.path(), ""))
 }
 
 #[cfg(test)]

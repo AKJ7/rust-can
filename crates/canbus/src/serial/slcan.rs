@@ -23,8 +23,9 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use super::clock::DeviceClock;
 use super::{BusProtocol, Item, Link, Port, SerialBus, Step};
+use crate::clock::DeviceClock;
+use crate::detect::{DetectOptions, Detected};
 use crate::frame::{dlc_to_len, len_to_dlc};
 use crate::{
     Bus, BusConfig, BusInfo, Capabilities, DataFrame, Error, ErrorKind, FdFrame, Frame, IdExt as _,
@@ -266,6 +267,17 @@ impl TryFrom<&BusConfig> for SlcanConfig {
             receive_own_messages: config.receive_own_messages,
         })
     }
+}
+
+/// The adapters that are known to come with this protocol. Others can't be told from any
+/// serial port.
+pub(crate) fn detect(_: &DetectOptions) -> Result<Vec<Detected>> {
+    /// `CANable` and compatible ones, `CANtact`'s old firmware, and Lawicel's CANUSB.
+    const IDS: [(u16, u16); 3] = [(0x16D0, 0x117E), (0xAD50, 0x60C4), (0x0403, 0xFFA8)];
+
+    super::detect_ports("slcan", |usb| {
+        usb.is_some_and(|usb| IDS.contains(&(usb.vid, usb.pid)))
+    })
 }
 
 /// The registry's entry point.

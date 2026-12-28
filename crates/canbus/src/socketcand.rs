@@ -21,11 +21,12 @@
 
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::net::{Ipv4Addr, Shutdown, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::detect::{DetectOptions, Detected};
 use crate::wire::{Queue, is_timeout, lock, write_command};
 use crate::{
     Bus, BusConfig, BusInfo, Capabilities, Channel, DataFrame, Error, ErrorFrame, ErrorKind,
@@ -38,6 +39,9 @@ const DEFAULT_PORT: u16 = 29536;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest element the server sends is a CAN FD frame of about 180 bytes.
 const MAX_ELEMENT: usize = 4096;
+/// Where servers report themselves, and a bit more than how often they do.
+const BEACON_PORT: u16 = 42000;
+const BEACON_INTERVAL: Duration = Duration::from_millis(3100);
 
 /// How to open a [`SocketcandBus`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +101,68 @@ impl TryFrom<&BusConfig> for SocketcandConfig {
 /// The registry's entry point.
 pub(crate) fn open(config: &BusConfig) -> Result<Box<dyn Bus>> {
     Ok(Box::new(SocketcandBus::open(&config.try_into()?)?))
+}
+
+/// The interfaces of the servers that report themselves in the local network.
+pub(crate) fn detect(options: &DetectOptions) -> Result<Vec<Detected>> {
+    let failed = |e: io::Error| {
+        let message = format!("socketcand: can't listen for servers on port {BEACON_PORT}: {e}");
+        Error::new(ErrorKind::Operation, message).with_source(e)
+    };
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, BEACON_PORT)).map_err(failed)?;
+    // With some time left to answer.
+    let patience = BEACON_INTERVAL.min(options.timeout.mul_f32(0.9));
+    listen(&socket, Instant::now() + patience).map_err(failed)
+}
+
+fn listen(socket: &UdpSocket, deadline: Instant) -> io::Result<Vec<Detected>> {
+    let mut buffer = [0; MAX_ELEMENT];
+    let mut found: Vec<Detected> = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(found);
+        }
+        socket.set_read_timeout(Some(left))?;
+        let len = match socket.recv(&mut buffer) {
+            Ok(len) => len,
+            Err(e) if is_timeout(&e) || e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let beacon = String::from_utf8_lossy(&buffer[..len]);
+        for detected in parse_beacon(&beacon).unwrap_or_default() {
+            if !found.contains(&detected) {
+                found.push(detected);
+            }
+        }
+    }
+}
+
+/// `<CANBeacon name="pi" …><URL>can://10.0.0.1:29536</URL><Bus name="can0"/></CANBeacon>`
+fn parse_beacon(text: &str) -> Option<Vec<Detected>> {
+    let attribute = |element: &str| {
+        let (_, value) = element.split_once("name=\"")?;
+        Some(value.split_once('"')?.0.to_owned())
+    };
+    let (_, beacon) = text.split_once("<CANBeacon")?;
+    let (head, body) = beacon.split_once('>')?;
+    let server = attribute(head).unwrap_or_default();
+    let (_, url) = body.split_once("<URL>")?;
+    let (url, _) = url.split_once("</URL>")?;
+    let (host, port) = url
+        .trim()
+        .strip_prefix("can://")?
+        .trim_end_matches('/')
+        .rsplit_once(':')?;
+    let port: u16 = port.parse().ok()?;
+    let buses = body.split("<Bus").skip(1).filter_map(|bus| {
+        let name = attribute(bus.split('>').next()?)?;
+        let config = BusConfig::new("socketcand", name)
+            .with_extra("host", host)
+            .with_extra("port", i64::from(port));
+        Some(Detected::new(config, format!("on the server {server}")))
+    });
+    Some(buses.collect())
 }
 
 /// A CAN interface of a socketcand server.
@@ -459,6 +525,26 @@ mod tests {
             "frame 123 1.0 000102030405060708",
         ] {
             assert!(parse(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn servers_report_themselves() {
+        let beacon = "<CANBeacon name=\"pi\" type=\"SocketCAN\" description=\"socketcand\">\n\
+             <URL>can://10.0.0.1:28600</URL><Bus name=\"can0\"/><Bus name=\"vcan1\"/></CANBeacon>";
+        let input = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let output = UdpSocket::bind("127.0.0.1:0").unwrap();
+        output.connect(input.local_addr().unwrap()).unwrap();
+        for datagram in ["nonsense", "<CANBeacon", beacon, beacon] {
+            output.send(datagram.as_bytes()).unwrap();
+        }
+        let found = listen(&input, Instant::now() + Duration::from_millis(200)).unwrap();
+        let channels: Vec<&str> = found.iter().map(|d| d.config.channel.as_str()).collect();
+        assert_eq!(channels, ["can0", "vcan1"]);
+        let config = SocketcandConfig::try_from(&found[1].config).unwrap();
+        assert_eq!((config.host.as_str(), config.port), ("10.0.0.1", 28600));
+        for end in 0..beacon.len() {
+            let _ = parse_beacon(&beacon[..end]);
         }
     }
 

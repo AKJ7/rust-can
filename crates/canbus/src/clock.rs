@@ -8,7 +8,7 @@ const MAX_OFFSET: i128 = 1_000_000_000;
 
 /// A counter of an adapter, which starts at any time and starts again when it is full.
 #[derive(Debug, Clone)]
-pub(super) struct DeviceClock {
+pub(crate) struct DeviceClock {
     nanos_per_tick: u64,
     /// How long until it starts again, in nanoseconds.
     wraps_after: i128,
@@ -18,7 +18,7 @@ pub(super) struct DeviceClock {
 }
 
 impl DeviceClock {
-    pub(super) fn new(nanos_per_tick: u64, ticks: u64) -> Self {
+    pub(crate) fn new(nanos_per_tick: u64, ticks: u64) -> Self {
         Self {
             nanos_per_tick,
             wraps_after: i128::from(nanos_per_tick) * i128::from(ticks),
@@ -28,7 +28,7 @@ impl DeviceClock {
     }
 
     /// The time of a message that arrived `now`. Never earlier than the one before.
-    pub(super) fn time(&mut self, ticks: u64, now: Timestamp) -> Timestamp {
+    pub(crate) fn time(&mut self, ticks: u64, now: Timestamp) -> Timestamp {
         let now = now.as_nanos();
         let device = i128::from(ticks) * i128::from(self.nanos_per_tick);
         let (start, device_start) = *self.start.get_or_insert((now, device));

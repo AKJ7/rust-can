@@ -33,6 +33,8 @@ pub(super) const DEVICE_ID: u8 = 0x01;
 const RECEIVE_EVENT: u8 = 0x03;
 pub(super) const BUSOFF_AUTORESET: u8 = 0x07;
 pub(super) const LISTEN_ONLY: u8 = 0x08;
+pub(super) const API_VERSION: u8 = 0x05;
+pub(super) const CHANNEL_CONDITION: u8 = 0x0D;
 pub(super) const HARDWARE_NAME: u8 = 0x0E;
 pub(super) const ALLOW_ERROR_FRAMES: u8 = 0x20;
 pub(super) const ALLOW_ECHO_FRAMES: u8 = 0x2C;
@@ -115,6 +117,10 @@ pub(super) struct Driver(&'static PcanBasic);
 impl Driver {
     pub(super) fn load(path: Option<&Path>) -> Result<Self> {
         PcanBasic::load(path).map(Self)
+    }
+
+    pub(super) fn path(self) -> &'static Path {
+        self.0.library.path()
     }
 
     pub(super) fn has_fd(self) -> bool {

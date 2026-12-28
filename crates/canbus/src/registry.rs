@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use crate::detect::{DetectOptions, Detected};
 use crate::{Bus, BusConfig, ConfigLoader, Error, ErrorKind, Result};
 
 type OpenFn = dyn Fn(&BusConfig) -> Result<Box<dyn Bus>> + Send + Sync;
@@ -12,107 +13,138 @@ type OpenFn = dyn Fn(&BusConfig) -> Result<Box<dyn Bus>> + Send + Sync;
 type OpenAsyncFn = fn(&BusConfig) -> Result<Box<dyn crate::DynAsyncBus>>;
 
 /// A backend compiled into this crate.
+#[derive(Clone, Copy)]
 struct Builtin {
     name: &'static str,
     open: fn(&BusConfig) -> Result<Box<dyn Bus>>,
     /// For backends that need no thread to be async.
     #[cfg(feature = "tokio")]
     open_async: Option<OpenAsyncFn>,
+    detect: Option<DetectFn>,
+    check: Option<CheckFn>,
+}
+
+/// Lists a backend's channels.
+pub(crate) type DetectFn = fn(&DetectOptions) -> Result<Vec<Detected>>;
+/// Loads a vendor's library, and says which it is.
+pub(crate) type CheckFn = fn() -> Result<String>;
+
+#[allow(dead_code)] // depends on the backends
+impl Builtin {
+    const fn new(name: &'static str, open: fn(&BusConfig) -> Result<Box<dyn Bus>>) -> Self {
+        Self {
+            name,
+            open,
+            #[cfg(feature = "tokio")]
+            open_async: None,
+            detect: None,
+            check: None,
+        }
+    }
+
+    #[cfg(feature = "tokio")]
+    const fn asynchronous(self, open: OpenAsyncFn) -> Self {
+        Self {
+            open_async: Some(open),
+            ..self
+        }
+    }
+
+    const fn detecting(self, detect: DetectFn) -> Self {
+        Self {
+            detect: Some(detect),
+            ..self
+        }
+    }
+
+    /// For those that use a vendor's library.
+    const fn checking(self, check: CheckFn) -> Self {
+        Self {
+            check: Some(check),
+            ..self
+        }
+    }
 }
 
 /// The backends whose cargo features are on.
 const BUILTIN: &[Builtin] = &[
     #[cfg(feature = "virtual")]
-    Builtin {
-        name: "virtual",
-        open: crate::virtual_bus::open,
-        #[cfg(feature = "tokio")]
-        open_async: None,
-    },
-    #[cfg(all(feature = "socketcan", target_os = "linux"))]
-    Builtin {
-        name: "socketcan",
-        open: crate::socketcan::open,
-        #[cfg(feature = "tokio")]
-        open_async: Some(crate::socketcan::open_async),
-    },
+    Builtin::new("virtual", crate::virtual_bus::open).detecting(crate::virtual_bus::detect),
+    #[cfg(all(feature = "socketcan", target_os = "linux", not(feature = "tokio")))]
+    Builtin::new("socketcan", crate::socketcan::open).detecting(crate::socketcan::detect),
+    #[cfg(all(feature = "socketcan", target_os = "linux", feature = "tokio"))]
+    Builtin::new("socketcan", crate::socketcan::open)
+        .detecting(crate::socketcan::detect)
+        .asynchronous(crate::socketcan::open_async),
     #[cfg(feature = "socketcand")]
-    Builtin {
-        name: "socketcand",
-        open: crate::socketcand::open,
-        #[cfg(feature = "tokio")]
-        open_async: None,
-    },
+    Builtin::new("socketcand", crate::socketcand::open).detecting(crate::socketcand::detect),
     #[cfg(all(feature = "kvaser", any(unix, windows)))]
-    Builtin {
-        name: "kvaser",
-        open: crate::kvaser::open,
-        #[cfg(feature = "tokio")]
-        open_async: None,
-    },
+    Builtin::new("kvaser", crate::kvaser::open)
+        .detecting(crate::kvaser::detect)
+        .checking(crate::kvaser::check),
     #[cfg(all(feature = "pcan", any(unix, windows)))]
-    Builtin {
-        name: "pcan",
-        open: crate::pcan::open,
-        #[cfg(feature = "tokio")]
-        open_async: None,
-    },
+    Builtin::new("pcan", crate::pcan::open)
+        .detecting(crate::pcan::detect)
+        .checking(crate::pcan::check),
     #[cfg(all(feature = "vector", any(unix, windows)))]
-    Builtin {
-        name: "vector",
-        open: crate::vector::open,
-        #[cfg(feature = "tokio")]
-        open_async: None,
-    },
+    Builtin::new("vector", crate::vector::open)
+        .detecting(crate::vector::detect)
+        .checking(crate::vector::check),
     #[cfg(all(feature = "gvret", any(unix, windows)))]
-    Builtin {
-        name: "gvret",
-        open: crate::serial::gvret::open,
-        #[cfg(feature = "tokio")]
-        open_async: None,
-    },
+    Builtin::new("gvret", crate::serial::gvret::open),
     #[cfg(all(feature = "robotell", any(unix, windows)))]
-    Builtin {
-        name: "robotell",
-        open: crate::serial::robotell::open,
-        #[cfg(feature = "tokio")]
-        open_async: None,
-    },
+    Builtin::new("robotell", crate::serial::robotell::open),
     #[cfg(all(feature = "seeedstudio", any(unix, windows)))]
-    Builtin {
-        name: "seeedstudio",
-        open: crate::serial::seeed::open_seeedstudio,
-        #[cfg(feature = "tokio")]
-        open_async: None,
-    },
+    Builtin::new("seeedstudio", crate::serial::seeed::open_seeedstudio),
     #[cfg(all(feature = "serial", any(unix, windows)))]
-    Builtin {
-        name: "serial",
-        open: crate::serial::framed::open,
-        #[cfg(feature = "tokio")]
-        open_async: None,
-    },
+    Builtin::new("serial", crate::serial::framed::open).detecting(crate::serial::framed::detect),
     #[cfg(all(feature = "slcan", any(unix, windows)))]
-    Builtin {
-        name: "slcan",
-        open: crate::serial::slcan::open,
-        #[cfg(feature = "tokio")]
-        open_async: None,
-    },
+    Builtin::new("slcan", crate::serial::slcan::open).detecting(crate::serial::slcan::detect),
     #[cfg(all(feature = "usbcan_analyzer", any(unix, windows)))]
-    Builtin {
-        name: "usbcan_analyzer",
-        open: crate::serial::seeed::open_usbcan_analyzer,
-        #[cfg(feature = "tokio")]
-        open_async: None,
-    },
+    Builtin::new(
+        "usbcan_analyzer",
+        crate::serial::seeed::open_usbcan_analyzer,
+    ),
+    #[cfg(all(
+        feature = "canalystii",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
+    Builtin::new("canalystii", crate::usb::canalyst::open).detecting(crate::usb::canalyst::detect),
+    #[cfg(all(
+        feature = "cantact",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
+    Builtin::new("cantact", crate::usb::gs::open_cantact).detecting(crate::usb::gs::detect_cantact),
+    #[cfg(all(
+        feature = "gs_usb",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
+    Builtin::new("gs_usb", crate::usb::gs::open).detecting(crate::usb::gs::detect_gs_usb),
+    #[cfg(all(
+        feature = "panda",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
+    Builtin::new("panda", crate::usb::panda::open).detecting(crate::usb::panda::detect),
+    #[cfg(feature = "canexplorer_remote")]
+    Builtin::new("canexplorer_remote", crate::remote::open).detecting(crate::remote::detect),
+    #[cfg(feature = "panda_udp")]
+    Builtin::new("panda_udp", crate::panda_udp::open).detecting(crate::panda_udp::detect),
+    #[cfg(feature = "udp_multicast")]
+    Builtin::new("udp_multicast", crate::udp_multicast::open)
+        .detecting(crate::udp_multicast::detect),
 ];
 
 /// Every backend this crate has, whether or not its cargo feature is on. Each feature
 /// has its backend's name.
-const FEATURES: &[&str] = &[
+pub(crate) const FEATURES: &[&str] = &[
+    "canalystii",
+    "canexplorer_remote",
+    "cantact",
+    "gs_usb",
     "gvret",
     "kvaser",
+    "panda",
+    "panda_udp",
     "pcan",
     "robotell",
     "seeedstudio",
@@ -120,6 +152,7 @@ const FEATURES: &[&str] = &[
     "slcan",
     "socketcan",
     "socketcand",
+    "udp_multicast",
     "usbcan_analyzer",
     "vector",
     "virtual",
@@ -128,14 +161,10 @@ const FEATURES: &[&str] = &[
 /// Interfaces of python-can and `CANExplorer` that have no backend here yet, so that
 /// opening one says so instead of calling the name unknown.
 const PLANNED: &[&str] = &[
-    "canalystii",
-    "canexplorer_remote",
-    "cantact",
     "elm327",
     "elm327_kline",
     "elm327_vpw",
     "etas",
-    "gs_usb",
     "iscan",
     "ixxat",
     "j1708",
@@ -146,15 +175,12 @@ const PLANNED: &[&str] = &[
     "neovi",
     "nican",
     "nixnet",
-    "panda",
-    "panda_udp",
     "plin",
     "rp1210",
     "systec",
     "toomoss",
     "tosun",
     "tosun_lin",
-    "udp_multicast",
     "usb2can",
     "vector_lin",
     "zlg",
@@ -254,7 +280,12 @@ pub(crate) fn open_config(config: &BusConfig) -> Result<Box<dyn Bus>> {
     if let Some(factory) = registered {
         return factory(config);
     }
-    let message = if name == "socketcan" && !cfg!(target_os = "linux") {
+    Err(Error::new(ErrorKind::Unavailable, missing(name)))
+}
+
+/// Why there is no backend of this name.
+fn missing(name: &str) -> String {
+    if name == "socketcan" && !cfg!(target_os = "linux") {
         "socketcan: only Linux has it; socketcand reaches a Linux computer's interfaces".to_owned()
     } else if FEATURES.contains(&name) {
         format!("{name}: built without the `{name}` feature")
@@ -265,8 +296,35 @@ pub(crate) fn open_config(config: &BusConfig) -> Result<Box<dyn Bus>> {
             "unknown interface `{name}` (available: {})",
             interfaces().join(", ")
         )
-    };
-    Err(Error::new(ErrorKind::Unavailable, message))
+    }
+}
+
+/// What [`detect`](crate::detect) needs to know about a backend.
+pub(crate) enum Kind {
+    Builtin {
+        detect: Option<DetectFn>,
+        /// Only for those that use a vendor's library.
+        check: Option<CheckFn>,
+    },
+    /// It is from another crate.
+    Registered,
+    /// There is none, for this reason.
+    Missing(String),
+}
+
+pub(crate) fn kind(name: &str) -> Kind {
+    if let Some(builtin) = BUILTIN.iter().find(|b| b.name == name) {
+        return Kind::Builtin {
+            detect: builtin.detect,
+            check: builtin.check,
+        };
+    }
+    let registered = REGISTERED.read().unwrap_or_else(PoisonError::into_inner);
+    if registered.contains_key(name) {
+        return Kind::Registered;
+    }
+    drop(registered);
+    Kind::Missing(missing(name))
 }
 
 /// Opens a backend that is async by itself; `None` if this one isn't.

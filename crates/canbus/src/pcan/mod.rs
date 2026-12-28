@@ -30,6 +30,7 @@ use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::thread;
 use std::time::Duration;
 
+use crate::detect::{self, DetectOptions, Detected};
 use crate::ffi::EventWaiter;
 use crate::frame::{dlc_to_len, len_to_dlc};
 use crate::vendor::{self, Clock, RawFrame, Reading, Receiver};
@@ -767,6 +768,36 @@ fn uptime() -> Option<u64> {
 #[cfg(not(any(target_os = "linux", windows)))]
 fn uptime() -> Option<u64> {
     None
+}
+
+/// The adapters that are connected.
+pub(crate) fn detect(_: &DetectOptions) -> Result<Vec<Detected>> {
+    const AVAILABLE: u32 = 1;
+
+    let driver = Driver::load(None).map_err(|e| detect::socketcan_instead(e, "peak"))?;
+    let detected = channels().filter_map(|(name, handle)| {
+        // Without the driver, or for a kind of adapter it doesn't know, this is an error.
+        let condition = driver.get(handle, sys::CHANNEL_CONDITION).ok()?;
+        if condition == 0 {
+            return None;
+        }
+        let description = describe(driver, handle).unwrap_or_else(|| "PCAN adapter".into());
+        let detected = Detected::new(BusConfig::new("pcan", name), description);
+        Some(if condition & AVAILABLE == 0 {
+            detected.with_hint("another program uses it")
+        } else {
+            detected
+        })
+    });
+    Ok(detected.collect())
+}
+
+/// The library, and its version.
+pub(crate) fn check() -> Result<String> {
+    let driver = Driver::load(None)?;
+    let version = driver.get_text(0, sys::API_VERSION).unwrap_or_default();
+    // With spaces after the commas.
+    Ok(detect::library(driver.path(), &version.replace(", ", ".")))
 }
 
 #[cfg(test)]

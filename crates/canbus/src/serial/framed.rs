@@ -18,8 +18,9 @@
 
 use std::time::Instant;
 
-use super::clock::DeviceClock;
 use super::{BusProtocol, Item, Link, Port, SerialBus, Step, make_id, remote_data};
+use crate::clock::DeviceClock;
+use crate::detect::{DetectOptions, Detected};
 use crate::{
     Bus, BusConfig, BusInfo, Capabilities, DataFrame, Error, ErrorClass, ErrorFrame, Frame,
     IdExt as _, Options, Protocol, RemoteFrame, Result,
@@ -98,6 +99,11 @@ impl TryFrom<&BusConfig> for FramedConfig {
             receive_own_messages: config.receive_own_messages,
         })
     }
+}
+
+/// Every serial port, as any of them can be used.
+pub(crate) fn detect(_: &DetectOptions) -> Result<Vec<Detected>> {
+    super::detect_ports("serial", |_| true)
 }
 
 /// The registry's entry point.

@@ -7,7 +7,7 @@
 
 LOGS is a directory of `cargo test` outputs named BACKEND.LEVEL.log. The level is `real`
 for the thing itself (adapters on the hardware rig; the virtual bus, which has no
-hardware) or `simulated` for a stand-in (a simulated library, a vcan interface). A
+hardware; UDP multicast) or `simulated` for a stand-in (a simulated library, a vcan interface). A
 backend without a passing log is experimental.
 """
 
@@ -30,18 +30,28 @@ BACKENDS = {
     "seeedstudio": ("Every system", "a simulated adapter"),
     "usbcan_analyzer": ("Every system", "a simulated adapter"),
     "gvret": ("Every system", "a simulated adapter"),
+    "gs_usb": ("Windows, Linux, macOS", "a simulated adapter"),
+    "cantact": ("Windows, Linux, macOS", "a simulated adapter"),
+    "canalystii": ("Windows, Linux, macOS", "a simulated adapter"),
+    "panda": ("Windows, Linux, macOS", "a simulated panda"),
+    "udp_multicast": ("Every system", "itself"),
+    "canexplorer_remote": ("Every system", "a simulated server"),
+    "panda_udp": ("Every system", "a simulated panda, receiving only"),
 }
+# These can't run the conformance suite, which sends. Their own tests have to do.
+RECEIVE_ONLY = {"panda_udp"}
 START, END = "<!-- backend status: start -->\n", "<!-- backend status: end -->"
 
 
 def passed(log: pathlib.Path) -> bool:
-    """Whether the conformance suite ran and nothing failed."""
+    """Whether the conformance suite ran, if it can, and nothing failed."""
     if not log.exists():
         return False
     text = log.read_text(encoding="utf-8", errors="replace")
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)
     results = re.findall(r"^test result: (\w+)", text, re.MULTILINE)
-    ran = re.search(r"^test (\S+::)?conformance::\S+ \.\.\. ok$", text, re.MULTILINE)
+    suite = r"\S+" if log.name.split(".")[0] in RECEIVE_ONLY else r"(\S+::)?conformance::\S+"
+    ran = re.search(rf"^test {suite} \.\.\. ok$", text, re.MULTILINE)
     return bool(ran) and bool(results) and all(r == "ok" for r in results)
 
 

@@ -39,6 +39,9 @@ jobs:
       - run: |
           rustup toolchain install stable --profile minimal
           rustup target add --toolchain stable "$TARGET"
+      # For the TLS of canexplorer_remote.
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+        if: endsWith(matrix.target, '-musl')
       - run: cargo +stable build --locked --release -p rust-can-cli --target "$TARGET"
       - name: Pack
         run: |

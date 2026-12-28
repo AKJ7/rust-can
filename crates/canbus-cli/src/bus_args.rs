@@ -115,7 +115,7 @@ impl BusArgs {
     }
 
     pub(crate) fn open(&self) -> Result<Arc<dyn Bus>> {
-        let bus = self.config()?.open()?;
+        let bus = self.config()?.open().map_err(crate::detect::hint)?;
         if !self.filter.is_empty() {
             bus.set_filters(&self.filter)?;
             // Those that came before the filter was set.

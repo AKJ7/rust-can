@@ -19,6 +19,23 @@ version may break existing code. `rust-can` and `rust-can-core` share their vers
   - `seeedstudio`, `usbcan_analyzer`: "USB-CAN Analyzer" modules, as python-can and
     CANExplorer drive them.
   - `gvret`: ESP32RET, Macchina M2 and others that SavvyCAN supports.
+- **USB adapters with an open protocol:** four backends in pure Rust, without libusb or a
+  vendor's library. They have only been tested against simulated adapters, and the part that
+  talks to USB itself not at all yet.
+  - `gs_usb`: candleLight and others that Linux's `gs_usb` driver knows, with CAN FD.
+  - `cantact`: CANtact and CANtact Pro.
+  - `canalystii`: CANalyst-II.
+  - `panda`: comma.ai's red panda, and the one in the comma three, 3X and four.
+- **Buses over the network:**
+  - `udp_multicast`: shared with python-can programs over UDP multicast.
+  - `canexplorer_remote`: buses that CANExplorer's `can-server` shares, also over TLS
+    (`tls` feature).
+  - `panda_udp`: what a white panda receives, over Wi-Fi.
+- **Detection:** `canbus::detect::detect` lists the channels of every backend, and says for
+  each what came of it: found, nothing, not available and why, failed, or too slow.
+  `check` tells which backends can work. Vendors' libraries can be asked in a process of
+  their own, so that a crash does no harm. Other crates add theirs with
+  `register_detector`.
 - **Notifier:** `Notifier` receives from several buses and passes every message to
   `Listener`s, such as `BufferedReader`, `Redirect` (a gateway) and closures. A slow
   listener doesn't hold up the others. `AsyncNotifier` does the same for async buses.
@@ -29,7 +46,8 @@ version may break existing code. `rust-can` and `rust-can-core` share their vers
   does. `RotatingWriter` starts a new file by size or time, and `Pacer` replays messages at
   the times they were recorded.
 - **Command-line tools:** the new crate `rust-can-cli` has the program `can`, which records,
-  replays, shows, sends, converts and bridges, with python-can's options.
+  replays, shows, sends, converts and bridges, with python-can's options. `can detect` lists
+  the channels there are, and `can check` the interfaces that work.
 - `ErrorFrame::from_linux` and `to_linux` convert the Linux kernel's error messages.
 - `BusInfo::device` names the adapter, with its serial number or device ID.
 

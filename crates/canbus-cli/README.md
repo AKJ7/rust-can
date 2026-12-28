@@ -4,6 +4,8 @@
 supports. It needs no Python.
 
 ```sh
+can detect                                         # which channels are there?
+can check                                          # which interfaces work here?
 can logger -i socketcan -c can0 -f drive.blf       # record until Ctrl+C
 can logger -i socketcan -c can0                    # print
 can player -i pcan -c PCAN_USBBUS1 drive.blf       # replay with the recorded times
@@ -19,6 +21,10 @@ can completions bash > /etc/bash_completion.d/can
   variables and its configuration files, of which `--config` picks a section.
 - **Several values** can follow `--filter`, `--timing` and `--bus-kwargs`. Put `--` before
   what comes after them: `can send -i slcan -c COM5 -o rtscts=true -- 123#01`.
+- **`can detect`** prints the options that open each channel. A can-server has to be named:
+  `--server raspberrypi`. Name interfaces to see why one finds nothing, and add `--json` for
+  other programs. Vendors' libraries are loaded in processes of their own, so one that
+  crashes does no harm.
 - **Log files** have the format that their extension says: `.blf`, `.asc`, `.log`
   (candump), `.trc`, `.csv` or `.txt`. The text formats can be compressed with `.gz`.
 - **`can logger`** starts a new file by size (`--file-size`) or time (`--file-time`).

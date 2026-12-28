@@ -349,6 +349,10 @@ impl Driver {
         }
     }
 
+    pub(super) fn path(&self) -> &'static Path {
+        self.0.library.path()
+    }
+
     pub(super) fn has_fd(&self) -> bool {
         self.0.xlCanFdSetConfiguration.is_some()
             && self.0.xlCanReceive.is_some()

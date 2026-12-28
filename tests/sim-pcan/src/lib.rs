@@ -2,7 +2,8 @@
 //!
 //! It has eight PCAN-USB FD adapters, `PCAN_USBBUS1` to `PCAN_USBBUS8`, with their numbers
 //! as device IDs, all on one cable. Functions that start with `sim_` are for tests; the
-//! real library has nothing like them.
+//! real library has nothing like them. With `SIM_PCAN_CRASH` in the environment, asking which
+//! channels there are takes the process down.
 #![allow(unsafe_code)]
 // Called from C, which has no use for Rust's safety documentation.
 #![allow(clippy::missing_safety_doc)]
@@ -364,6 +365,21 @@ pub unsafe extern "system" fn CAN_GetValue(
         return OK;
     }
     let value = match parameter {
+        // The channel's condition: 1 is available, 2 is occupied. Kinds of adapters that
+        // aren't connected are 0.
+        0x0D => {
+            if std::env::var_os("SIM_PCAN_CRASH").is_some() {
+                std::process::abort();
+            }
+            let open = lock(&DRIVER).open.contains_key(&channel);
+            Ok(if !ADAPTERS.contains(&channel) {
+                0
+            } else if open {
+                2
+            } else {
+                1
+            })
+        }
         // The device ID can be read from closed channels too.
         0x01 if ADAPTERS.contains(&channel) => Ok(u32::from(channel - 0x50)),
         #[cfg(unix)]

@@ -39,7 +39,6 @@
     allow(dead_code)
 )]
 
-mod clock;
 #[cfg(feature = "serial")]
 pub mod framed;
 #[cfg(feature = "gvret")]
@@ -61,12 +60,12 @@ use std::time::{Duration, Instant};
 
 pub use transport::Port;
 
+use crate::clock::DeviceClock;
 use crate::wire::{Output, Queue, is_timeout, lock, write_command};
 use crate::{
     Bus, BusConfig, BusInfo, BusState, Channel, Direction, Error, ErrorKind, Filter, Frame,
     Message, Options, Result, SoftwareFilters, Timestamp,
 };
-use clock::DeviceClock;
 
 /// How long a write may take while opening and closing.
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(1);
@@ -155,6 +154,55 @@ impl<R> Iterator for Stream<R> {
             }
         }
     }
+}
+
+/// Linux has names for many serial ports that the computer doesn't have.
+#[cfg(any(feature = "serial", feature = "slcan"))]
+fn is_missing(port: &str) -> bool {
+    /// `PORT_UNKNOWN`.
+    const UNKNOWN: &str = "0";
+
+    let name = port.trim_start_matches("/dev/");
+    let kind = std::fs::read_to_string(format!("/sys/class/tty/{name}/type"));
+    kind.is_ok_and(|kind| kind.trim() == UNKNOWN)
+}
+
+/// The serial ports that are wanted, given what is known about them if they are on USB.
+#[cfg(any(feature = "serial", feature = "slcan"))]
+fn detect_ports(
+    interface: &str,
+    wanted: impl Fn(Option<&serialport::UsbPortInfo>) -> bool,
+) -> Result<Vec<crate::detect::Detected>> {
+    let ports = serialport::available_ports().map_err(|e| {
+        let message = format!("{interface}: can't list the serial ports: {e}");
+        Error::new(ErrorKind::Operation, message).with_source(e)
+    })?;
+    let mut detected: Vec<_> = ports
+        .into_iter()
+        .filter_map(|port| {
+            let usb = match &port.port_type {
+                serialport::SerialPortType::UsbPort(usb) => Some(usb),
+                _ => None,
+            };
+            if !wanted(usb) || (usb.is_none() && is_missing(&port.port_name)) {
+                return None;
+            }
+            let description = usb.map_or_else(
+                || "serial port".to_owned(),
+                |usb| {
+                    let product = usb.product.as_deref().unwrap_or("USB serial port");
+                    match &usb.serial_number {
+                        Some(serial) => format!("{product}, serial number {serial}"),
+                        None => product.to_owned(),
+                    }
+                },
+            );
+            let config = crate::BusConfig::new(interface, port.port_name);
+            Some(crate::detect::Detected::new(config, description))
+        })
+        .collect();
+    detected.sort_by(|a, b| a.config.channel.cmp(&b.config.channel));
+    Ok(detected)
 }
 
 /// A connection to an adapter that is being set up.

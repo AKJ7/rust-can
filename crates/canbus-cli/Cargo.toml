@@ -19,7 +19,8 @@ path = "src/main.rs"
 # Every backend, as people who install this can't choose any later.
 canbus = { workspace = true, features = [
     "virtual", "socketcan", "socketcand", "pcan", "kvaser", "vector", "slcan", "serial", "robotell",
-    "seeedstudio", "usbcan_analyzer", "gvret",
+    "seeedstudio", "usbcan_analyzer", "gvret", "gs_usb", "cantact", "canalystii", "panda",
+    "udp_multicast", "canexplorer_remote", "tls", "panda_udp",
 ] }
 canbus-io = { workspace = true, features = ["blf", "gz"] }
 clap.workspace = true
@@ -27,6 +28,7 @@ clap_complete.workspace = true
 ctrlc.workspace = true
 log = { workspace = true, features = ["std"] }
 ratatui.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc.workspace = true

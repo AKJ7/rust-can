@@ -21,8 +21,8 @@
 
 use std::time::{Duration, Instant};
 
-use super::clock::DeviceClock;
 use super::{BusProtocol, Item, Link, Port, SerialBus, Step, make_id, split_channel};
+use crate::clock::DeviceClock;
 use crate::{
     Bus, BusConfig, BusInfo, Capabilities, DataFrame, Error, ErrorKind, Frame, IdExt as _, Options,
     Protocol, Result, Value,

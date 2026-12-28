@@ -3,7 +3,7 @@
 // `long` has 32 or 64 bits, so conversions of it do nothing on some systems.
 #![allow(clippy::useless_conversion, clippy::unnecessary_cast)]
 
-use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_ushort, c_void};
 use std::path::Path;
 use std::time::Duration;
 
@@ -93,6 +93,7 @@ crate::vendor_library! {
             fn canSetBusParamsFd(
                 handle: c_int, bitrate: c_long, tseg1: c_uint, tseg2: c_uint, sjw: c_uint,
             ) -> c_int;
+            fn canGetVersion() -> c_ushort;
         }
     }
 }
@@ -140,6 +141,17 @@ impl Driver {
         // SAFETY: takes nothing. Only the first call does anything.
         unsafe { (lib.canInitializeLibrary)() };
         Ok(Self(lib))
+    }
+
+    pub(super) fn path(self) -> &'static Path {
+        self.0.library.path()
+    }
+
+    /// The major and the minor one.
+    pub(super) fn version(self) -> Option<[u8; 2]> {
+        let get = self.0.canGetVersion?;
+        // SAFETY: takes nothing.
+        Some(unsafe { get() }.to_be_bytes())
     }
 
     pub(super) fn has_fd(self) -> bool {

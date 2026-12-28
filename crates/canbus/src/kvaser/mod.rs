@@ -33,6 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::detect::{self, DetectOptions, Detected};
 use crate::vendor::{self, Clock, RawFrame, Reading, Receiver, lock};
 use crate::{
     Bus, BusConfig, BusInfo, BusState, Capabilities, Channel, Direction, Error, ErrorClass,
@@ -682,6 +683,32 @@ fn error_frame(flags: u32) -> ErrorFrame {
         }
         None => ErrorFrame::new(class),
     }
+}
+
+/// The channels of the adapters that are connected, and the virtual ones.
+pub(crate) fn detect(_: &DetectOptions) -> Result<Vec<Detected>> {
+    let driver = Driver::load(None).map_err(|e| detect::socketcan_instead(e, "kvaser"))?;
+    let count = driver.channel_count().map_err(|status| {
+        let what = "can't list the channels";
+        error(driver, ErrorKind::Initialization, what, status)
+    })?;
+    let detected = (0..count).map(|index| {
+        let description = driver.adapter(index).map_or_else(
+            |_| "Kvaser channel".into(),
+            |a| format!("{}, S/N {} (#{})", a.name, a.serial, a.number),
+        );
+        Detected::new(BusConfig::new("kvaser", index.to_string()), description)
+    });
+    Ok(detected.collect())
+}
+
+/// The library, and its version.
+pub(crate) fn check() -> Result<String> {
+    let driver = Driver::load(None)?;
+    let version = driver
+        .version()
+        .map_or_else(String::new, |[major, minor]| format!("{major}.{minor}"));
+    Ok(detect::library(driver.path(), &version))
 }
 
 #[cfg(test)]

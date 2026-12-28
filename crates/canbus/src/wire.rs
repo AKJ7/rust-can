@@ -29,7 +29,7 @@ pub(crate) struct Queue {
 
 #[derive(Debug, Default)]
 struct QueueState {
-    messages: VecDeque<Message>,
+    messages: VecDeque<Result<Message>>,
     /// Why no more will arrive.
     closed: Option<String>,
     overflowed: bool,
@@ -45,6 +45,15 @@ impl Queue {
     }
 
     pub(crate) fn push(&self, msg: Message) {
+        self.put(Ok(msg));
+    }
+
+    /// Something that went wrong, but doesn't close the bus. Receiving returns it.
+    pub(crate) fn push_error(&self, error: Error) {
+        self.put(Err(error));
+    }
+
+    fn put(&self, msg: Result<Message>) {
         let mut state = lock(&self.state);
         if state.messages.len() >= RX_QUEUE_SIZE {
             state.messages.pop_front();
@@ -80,25 +89,16 @@ impl Queue {
         let mut state = lock(&self.state);
         loop {
             if let Some(msg) = state.messages.pop_front() {
-                return Ok(Some(msg));
+                return msg.map(Some);
             }
             if let Some(why) = &state.closed {
                 return Err(Error::new(ErrorKind::Closed, why.clone()));
             }
-            state = if let Some(deadline) = deadline {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Ok(None);
-                }
-                self.ready
-                    .wait_timeout(state, remaining)
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0
-            } else {
-                self.ready
-                    .wait(state)
-                    .unwrap_or_else(PoisonError::into_inner)
-            };
+            let in_time;
+            (state, in_time) = wait_until(&self.ready, state, deadline);
+            if !in_time {
+                return Ok(None);
+            }
         }
     }
 }
@@ -145,4 +145,23 @@ pub(crate) fn write_command(
     output
         .write_all(&command[written..])
         .map_err(|e| io::Error::new(io::ErrorKind::BrokenPipe, e))
+}
+
+/// Waits for a condition no longer than until a deadline. Returns whether there is still
+/// time.
+pub(crate) fn wait_until<'a, T>(
+    condition: &Condvar,
+    guard: MutexGuard<'a, T>,
+    deadline: Option<Instant>,
+) -> (MutexGuard<'a, T>, bool) {
+    let Some(deadline) = deadline else {
+        let guard = condition.wait(guard);
+        return (guard.unwrap_or_else(PoisonError::into_inner), true);
+    };
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return (guard, false);
+    }
+    let result = condition.wait_timeout(guard, remaining);
+    (result.unwrap_or_else(PoisonError::into_inner).0, true)
 }

@@ -4,6 +4,7 @@
 
 mod bridge;
 mod bus_args;
+mod detect;
 mod logconvert;
 mod logger;
 mod output;
@@ -47,6 +48,12 @@ enum Command {
     Bridge(bridge::Args),
     /// Send single frames
     Send(send::Args),
+    /// Show which channels there are, on all adapters
+    Detect(detect::DetectArgs),
+    /// Show which interfaces can work here, and with which libraries
+    Check(detect::CheckArgs),
+    #[command(name = detect::ANSWER, hide = true)]
+    Answer { question: String },
     /// Print a script that completes these commands in a shell
     Completions {
         /// Which shell
@@ -56,7 +63,7 @@ enum Command {
 
 fn after_help() -> String {
     format!(
-        "Interfaces: {}.\nBuses can also be described by python-can's configuration files and \
+        "Interfaces: {}.\n`can detect` shows which channels there are. Buses can also be described by python-can's configuration files and \
          environment variables.",
         canbus::interfaces().join(", ")
     )
@@ -71,6 +78,18 @@ fn run(cli: Cli, env: &Env) -> Result<()> {
         Command::Logconvert(args) => logconvert::run(&args),
         Command::Bridge(args) => bridge::run(&args, env),
         Command::Send(args) => send::run(&args),
+        Command::Detect(args) => {
+            detect::detect(&args, show, env);
+            Ok(())
+        }
+        Command::Check(args) => {
+            detect::check(&args, env);
+            Ok(())
+        }
+        Command::Answer { question } => {
+            canbus::detect::Isolation::serve(&question);
+            Ok(())
+        }
         Command::Completions { shell } => {
             let mut script = Vec::new();
             clap_complete::generate(shell, &mut Cli::command(), "can", &mut script);

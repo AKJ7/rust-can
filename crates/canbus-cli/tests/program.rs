@@ -39,6 +39,40 @@ fn exit_codes() {
     assert!(stderr(&output).contains("needs a terminal"));
 }
 
+#[test]
+fn detecting() {
+    let stdout = |args: &[&str]| {
+        let output = can(args);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let text = stdout(&["detect", "virtual", "robotell", "ixxat"]);
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("No channels found."));
+    assert!(lines.next().unwrap().starts_with("ixxat: not available: "));
+    assert_eq!(lines.next(), Some("robotell: can't list its channels"));
+    assert_eq!(lines.next(), Some("virtual: nothing found"));
+
+    let json = stdout(&["detect", "--json", "pcan", "virtual"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json[1]["interface"], "virtual");
+    assert_eq!(json[1]["outcome"], "nothing");
+
+    let text = stdout(&["check"]);
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("virtual ") && l.ends_with(" ok")),
+        "{text}"
+    );
+    let json = stdout(&["check", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(json.as_array().unwrap().len() > 15);
+
+    let output = can(&["logger", "-i", "nonsense"]);
+    assert!(stderr(&output).contains("`can check` shows"));
+    assert!(!stdout(&["--help"]).contains("answer-for-library"));
+}
+
 /// The library of a vendor that isn't installed is named, with where it was looked for.
 #[test]
 #[cfg(target_os = "linux")]
