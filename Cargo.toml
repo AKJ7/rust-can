@@ -1,6 +1,14 @@
 [workspace]
 resolver = "3"
-members = ["crates/canbus-core", "crates/canbus", "tests/sim-core", "tests/sim-demo"]
+members = [
+    "crates/canbus-core",
+    "crates/canbus",
+    "tests/sim-core",
+    "tests/sim-demo",
+    "tests/sim-kvaser",
+    "tests/sim-pcan",
+    "tests/sim-vector",
+]
 
 [workspace.package]
 version = "0.2.0"
@@ -24,7 +32,7 @@ libc = "0.2"
 libloading = "0.8"
 # 4.0 needs Rust 1.89
 socketcan = "3.6.2"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 # The first with AsyncFd::register
 tokio = "1.53.3"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }

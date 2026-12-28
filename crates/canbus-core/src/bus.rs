@@ -82,6 +82,8 @@ pub struct BusInfo {
     pub data_bitrate: Option<u32>,
     /// What the bus can do.
     pub capabilities: Capabilities,
+    /// Which adapter it is, such as its name and serial number, when the driver tells.
+    pub device: Option<String>,
 }
 
 impl BusInfo {
@@ -98,6 +100,7 @@ impl BusInfo {
             bitrate: None,
             data_bitrate: None,
             capabilities: Capabilities::empty(),
+            device: None,
         }
     }
 
@@ -119,6 +122,13 @@ impl BusInfo {
     #[must_use]
     pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
         self.capabilities = capabilities;
+        self
+    }
+
+    /// With a description of the adapter.
+    #[must_use]
+    pub fn with_device(mut self, device: impl Into<String>) -> Self {
+        self.device = Some(device.into());
         self
     }
 

@@ -3,6 +3,16 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor
 version may break existing code. `rust-can` and `rust-can-core` share their version.
 
+## Unreleased
+
+- **Backends** for three vendors' adapters, each a cargo feature. They load the vendor's
+  library when a bus opens. They have only been tested against simulated libraries, not on
+  adapters or with the vendors' drivers.
+  - `pcan`: PEAK, through PCAN-Basic.
+  - `kvaser`: Kvaser, through CANlib.
+  - `vector`: Vector, through the XL Driver Library. Windows only.
+- `BusInfo::device` names the adapter, with its serial number or device ID.
+
 ## 0.2.0 (2026-12-28)
 
 The first real release: 0.1.0 only reserved the name. Nothing in it has been tested on a

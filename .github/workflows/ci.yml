@@ -59,6 +59,9 @@ jobs:
         run: |
           mkdir status
           cargo +stable test --locked -p rust-can --test conformance | tee status/virtual.real.log
+          for backend in pcan kvaser vector; do
+            cargo +stable test --locked -p "sim-$backend" | tee "status/$backend.simulated.log"
+          done
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-latest'
         with:

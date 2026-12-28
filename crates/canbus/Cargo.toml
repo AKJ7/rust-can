@@ -25,6 +25,12 @@ virtual = []
 socketcan = ["dep:socketcan", "dep:libc"]
 # socketcand servers over TCP (canbus::socketcand)
 socketcand = []
+# PEAK adapters, through the PCAN-Basic library (canbus::pcan)
+pcan = ["ffi"]
+# Kvaser adapters, through CANlib (canbus::kvaser)
+kvaser = ["ffi"]
+# Vector adapters, through the XL Driver Library (canbus::vector). Windows only
+vector = ["ffi"]
 # Loading vendor libraries at runtime (canbus::ffi), for writing backends
 ffi = ["dep:libloading", "dep:libc", "dep:windows-sys"]
 # Async access to every backend: Threaded and open_async

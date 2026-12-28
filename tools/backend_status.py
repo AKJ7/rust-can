@@ -21,6 +21,9 @@ BACKENDS = {
     "virtual": ("Every system", "itself"),
     "socketcan": ("Linux", "the kernel's `vcan` interfaces"),
     "socketcand": ("Every system", "socketcand 0.6.1 on `vcan`"),
+    "pcan": ("Windows, Linux, macOS", "a simulated PCAN-Basic"),
+    "kvaser": ("Windows, Linux", "a simulated CANlib"),
+    "vector": ("Windows", "a simulated XL Driver Library"),
 }
 START, END = "<!-- backend status: start -->\n", "<!-- backend status: end -->"
 

@@ -36,6 +36,9 @@ are on by default.
 | `virtual` | Every system | stable | itself |
 | `socketcan` | Linux | simulated | the kernel's `vcan` interfaces |
 | `socketcand` | Every system | simulated | socketcand 0.6.1 on `vcan` |
+| `pcan` | Windows, Linux, macOS | simulated | a simulated PCAN-Basic |
+| `kvaser` | Windows, Linux | simulated | a simulated CANlib |
+| `vector` | Windows | simulated | a simulated XL Driver Library |
 <!-- backend status: end -->
 
 - **stable:** passes the conformance suite on the real thing.
@@ -43,9 +46,10 @@ are on by default.
 - **experimental:** neither.
 
 Another crate can add a backend with `canbus::register`. The `ffi` feature helps with
-those that need a vendor's library: it is loaded when a bus opens, so nothing has to be
-installed to build. [tests/sim-demo](tests/sim-demo) is a complete example, with a
-simulated library to test against.
+those that need a vendor's library, as `pcan`, `kvaser` and `vector` do: it is loaded when
+a bus opens, so nothing has to be installed to build. To use one of those three, install
+the vendor's driver. [tests/sim-demo](tests/sim-demo) is a complete example of a backend,
+with a simulated library to test against.
 
 ## Testing
 

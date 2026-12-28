@@ -498,6 +498,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "sim-kvaser"
+version = "0.2.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-pcan"
+version = "0.2.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-vector"
+version = "0.2.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"

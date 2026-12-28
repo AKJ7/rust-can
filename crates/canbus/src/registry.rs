@@ -43,11 +43,39 @@ const BUILTIN: &[Builtin] = &[
         #[cfg(feature = "tokio")]
         open_async: None,
     },
+    #[cfg(all(feature = "kvaser", any(unix, windows)))]
+    Builtin {
+        name: "kvaser",
+        open: crate::kvaser::open,
+        #[cfg(feature = "tokio")]
+        open_async: None,
+    },
+    #[cfg(all(feature = "pcan", any(unix, windows)))]
+    Builtin {
+        name: "pcan",
+        open: crate::pcan::open,
+        #[cfg(feature = "tokio")]
+        open_async: None,
+    },
+    #[cfg(all(feature = "vector", any(unix, windows)))]
+    Builtin {
+        name: "vector",
+        open: crate::vector::open,
+        #[cfg(feature = "tokio")]
+        open_async: None,
+    },
 ];
 
 /// Every backend this crate has, whether or not its cargo feature is on. Each feature
 /// has its backend's name.
-const FEATURES: &[&str] = &["socketcan", "socketcand", "virtual"];
+const FEATURES: &[&str] = &[
+    "kvaser",
+    "pcan",
+    "socketcan",
+    "socketcand",
+    "vector",
+    "virtual",
+];
 
 /// Interfaces of python-can and `CANExplorer` that have no backend here yet, so that
 /// opening one says so instead of calling the name unknown.
@@ -66,7 +94,6 @@ const PLANNED: &[&str] = &[
     "j1708",
     "j2534",
     "kline_raw",
-    "kvaser",
     "kvaser_lin",
     "neousys",
     "neovi",
@@ -74,7 +101,6 @@ const PLANNED: &[&str] = &[
     "nixnet",
     "panda",
     "panda_udp",
-    "pcan",
     "plin",
     "robotell",
     "rp1210",
@@ -88,7 +114,6 @@ const PLANNED: &[&str] = &[
     "udp_multicast",
     "usb2can",
     "usbcan_analyzer",
-    "vector",
     "vector_lin",
     "zlg",
 ];
@@ -220,7 +245,7 @@ mod tests {
             assert_eq!(err.kind(), ErrorKind::Unavailable);
             err.message().to_owned()
         };
-        assert!(message("pcan").contains("no backend for it yet"));
+        assert!(message("ixxat").contains("no backend for it yet"));
         assert!(message("nonsense").contains("unknown interface `nonsense`"));
         #[cfg(not(feature = "virtual"))]
         assert_eq!(

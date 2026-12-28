@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 export RUSTFLAGS="${RUSTFLAGS:--D warnings}"
-for features in "" virtual socketcan socketcand ffi tokio futures conformance \
+for features in "" virtual socketcan socketcand pcan kvaser vector ffi tokio futures conformance \
     socketcan,tokio ffi,tokio conformance,tokio; do
     echo "features: ${features:-none}"
     cargo check --quiet --locked -p rust-can --no-default-features --features "$features" "$@"

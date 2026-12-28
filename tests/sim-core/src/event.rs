@@ -4,6 +4,8 @@
 pub use unix::Event;
 #[cfg(windows)]
 pub use windows::Event;
+#[cfg(windows)]
+pub(crate) use windows::set_raw;
 
 #[cfg(unix)]
 mod unix {
@@ -51,6 +53,15 @@ mod windows {
     use std::ptr;
 
     use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
+
+    /// Signals an event the program gave the driver, if it gave one.
+    pub(crate) fn set_raw(handle: isize) {
+        if handle != 0 {
+            // SAFETY: the program keeps the event open while the driver has it. If it
+            // doesn't, this fails and changes nothing.
+            unsafe { SetEvent(handle as RawHandle) };
+        }
+    }
 
     /// An event handle that is signalled once for every frame, and resets itself.
     #[derive(Debug)]
