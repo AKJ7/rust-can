@@ -23,7 +23,26 @@ In code, the crate is called `canbus`.
 
 - **`rust-can`** opens buses by name, from code, a string, or python-can's configuration
   files. With the `tokio` feature, every bus is also async.
+- **`rust-can-io`** reads and writes log files: ASC, candump, TRC and CSV.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
+
+## Recording and sending
+
+A `Notifier` passes what it receives to any number of listeners, and `Periodic` sends at a
+fixed period:
+
+```rust
+let bus: Arc<dyn Bus> = canbus::open("socketcan:can0".parse()?)?.into();
+
+let notifier = Notifier::new([bus.clone()])
+    .with(canbus_io::create("drive.asc")?)
+    .with(|msg: &Message| println!("{}", canbus_io::display(msg)))
+    .start()?;
+let heartbeat = Periodic::start(&bus, &[frame], Duration::from_millis(100)).spawn()?;
+// …
+heartbeat.stop()?;
+notifier.stop()?;
+```
 
 ## Backends
 
@@ -57,6 +76,7 @@ with a simulated library to test against.
 cargo test --workspace --all-features
 tools/test-vcan.sh        # SocketCAN and socketcand; Linux with the vcan module
 tools/check-features.sh   # every feature builds alone
+tools/check_logs.py check # log files, against python-can (pip install python-can)
 ```
 
 With two or more adapters on one cable, `CANBUS_TEST_RIG` checks that each hears the

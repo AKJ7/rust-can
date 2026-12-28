@@ -68,6 +68,15 @@ jobs:
           name: status-test
           path: status
 
+  # Log files, against python-can.
+  logs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: pip install python-can==4.6.1
+      - run: tools/check_logs.py check
+
   # SocketCAN on the kernel's virtual CAN interfaces, and the real socketcand.
   vcan:
     runs-on: ubuntu-latest

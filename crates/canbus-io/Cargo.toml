@@ -1,0 +1,34 @@
+[package]
+name = "rust-can-io"
+description = "Reads and writes CAN log files (ASC, candump, TRC, CSV) for the rust-can crate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["can", "can-bus", "canfd", "automotive", "log"]
+categories = ["parser-implementations", "encoding"]
+readme = "README.md"
+
+[lib]
+name = "canbus_io"
+
+[features]
+default = ["gz"]
+# Reading and writing files ending in .gz
+gz = ["dep:flate2"]
+
+[dependencies]
+canbus-core = { workspace = true, features = ["std"] }
+base64.workspace = true
+chrono.workspace = true
+flate2 = { workspace = true, optional = true }
+log.workspace = true
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["virtual"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

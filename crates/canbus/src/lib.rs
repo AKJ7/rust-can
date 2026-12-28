@@ -17,6 +17,12 @@
 //! # Ok::<(), canbus::FrameError>(())
 //! ```
 //!
+//! # Beyond single messages
+//!
+//! - [`Notifier`] receives from buses and passes every message to several [`Listener`]s.
+//! - [`Periodic`] sends frames at a fixed period.
+//! - The crate `rust-can-io` reads and writes log files. Its writers are listeners.
+//!
 //! # Features
 //!
 //! - `virtual` (default): the `virtual_bus` module, a bus inside this process.
@@ -34,17 +40,14 @@
 pub use canbus_core::*;
 
 pub mod config;
-#[cfg(any(
-    feature = "socketcand",
-    all(feature = "socketcan", target_os = "linux")
-))]
-mod error_class;
 #[cfg(all(feature = "ffi", any(unix, windows)))]
 pub mod ffi;
 #[cfg(all(feature = "kvaser", any(unix, windows)))]
 pub mod kvaser;
+mod notifier;
 #[cfg(all(feature = "pcan", any(unix, windows)))]
 pub mod pcan;
+mod periodic;
 #[cfg(any(
     all(feature = "ffi", unix),
     all(feature = "socketcan", target_os = "linux")
@@ -70,6 +73,10 @@ mod vendor;
 pub mod virtual_bus;
 
 pub use config::{BusConfig, ConfigLoader, FdConfig, Options, Timing, Value};
+#[cfg(feature = "tokio")]
+pub use notifier::{AsyncNotifier, RunningAsyncNotifier};
+pub use notifier::{BufferedReader, Notifier, Redirect, RunningNotifier};
+pub use periodic::{Periodic, PeriodicStats, PeriodicTask};
 pub use registry::{interfaces, open, open_context, open_default, register};
 #[cfg(feature = "futures")]
 pub use stream::{AsyncBusExt, BoxSink};

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/canbus-core",
     "crates/canbus",
+    "crates/canbus-io",
     "tests/sim-core",
     "tests/sim-demo",
     "tests/sim-kvaser",
@@ -19,10 +20,15 @@ license = "MIT"
 repository = "https://github.com/AKJ7/rust-can"
 
 [workspace.dependencies]
-# The crates are published as rust-can and rust-can-core; the names canbus and
-# canbus-core belong to another project on crates.io. In code they are canbus and canbus_core.
+# The crates are published as rust-can, rust-can-core and rust-can-io; the names canbus and
+# canbus-core belong to another project on crates.io. In code they are canbus, canbus_core
+# and canbus_io.
 canbus = { package = "rust-can", path = "crates/canbus", version = "0.2.0", default-features = false }
 canbus-core = { package = "rust-can-core", path = "crates/canbus-core", version = "0.2.0", default-features = false }
+base64 = "0.22"
+# The local time in ASC files
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+flate2 = "1"
 embedded-can = "0.4.1"
 bitflags = "2"
 proptest = "1"

@@ -28,9 +28,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::{
-    Bus, BusConfig, BusInfo, Capabilities, Channel, DataFrame, Error, ErrorKind, FdFrame, Filter,
-    Frame, Id, IdExt as _, Message, Options, Protocol, Result, SoftwareFilters, Timestamp,
-    TimestampSource, error_class, id,
+    Bus, BusConfig, BusInfo, Capabilities, Channel, DataFrame, Error, ErrorFrame, ErrorKind,
+    FdFrame, Filter, Frame, Id, IdExt as _, Message, Options, Protocol, Result, SoftwareFilters,
+    Timestamp, TimestampSource, id,
 };
 
 const DEFAULT_PORT: u16 = 29536;
@@ -458,7 +458,7 @@ fn parse(element: &str) -> Option<Message> {
     let raw = u32::from_str_radix(digits, 16).ok()?;
     if kind == "error" {
         let timestamp = parse_timestamp(words.next()?)?;
-        let error = error_class::decode(raw, [0; 8]);
+        let error = ErrorFrame::from_linux(raw, [0; 8]);
         return Some(Message::new(error.into(), timestamp));
     }
     let id = if digits.len() > 3 {

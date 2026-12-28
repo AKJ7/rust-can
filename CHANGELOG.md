@@ -11,6 +11,14 @@ version may break existing code. `rust-can` and `rust-can-core` share their vers
   - `pcan`: PEAK, through PCAN-Basic.
   - `kvaser`: Kvaser, through CANlib.
   - `vector`: Vector, through the XL Driver Library. Windows only.
+- **Notifier:** `Notifier` receives from several buses and passes every message to
+  `Listener`s, such as `BufferedReader`, `Redirect` (a gateway) and closures. A slow
+  listener doesn't hold up the others. `AsyncNotifier` does the same for async buses.
+- **Periodic sending:** `Periodic` sends frames at a fixed period, from one thread per bus,
+  or by the kernel with SocketCAN. Tasks can change their frames while they run.
+- **Log files:** the new crate `rust-can-io` reads and writes ASC, candump, TRC and CSV
+  files, compressed or not, converts between them, and prints messages as python-can does.
+- `ErrorFrame::from_linux` and `to_linux` convert the Linux kernel's error messages.
 - `BusInfo::device` names the adapter, with its serial number or device ID.
 
 ## 0.2.0 (2026-12-28)

@@ -5,8 +5,9 @@
 use alloc::boxed::Box;
 use core::future::Future;
 use core::pin::Pin;
+use core::time::Duration;
 
-use crate::bus::{BusInfo, BusState, unsupported_state};
+use crate::bus::{BusInfo, BusState, CyclicTask, unsupported_state};
 use crate::error::Result;
 use crate::filter::Filter;
 use crate::frame::Frame;
@@ -79,6 +80,21 @@ pub trait AsyncBus: Send + Sync {
         Ok(())
     }
 
+    /// Makes the adapter or driver send frames by itself, if it can.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Bus::send_periodic`](crate::Bus::send_periodic).
+    fn send_periodic(
+        &self,
+        frames: &[Frame],
+        period: Duration,
+        duration: Option<Duration>,
+    ) -> Result<Option<Box<dyn CyclicTask>>> {
+        let _ = (frames, period, duration);
+        Ok(None)
+    }
+
     /// Closes the bus. Dropping it does the same, but ignores errors.
     ///
     /// # Errors
@@ -118,6 +134,14 @@ pub trait DynAsyncBus: Send + Sync {
     /// [`AsyncBus::flush_tx`].
     #[allow(clippy::missing_errors_doc)]
     fn dyn_flush_tx(&self) -> Result<()>;
+    /// [`AsyncBus::send_periodic`].
+    #[allow(clippy::missing_errors_doc)]
+    fn dyn_send_periodic(
+        &self,
+        frames: &[Frame],
+        period: Duration,
+        duration: Option<Duration>,
+    ) -> Result<Option<Box<dyn CyclicTask>>>;
     /// [`AsyncBus::close`].
     fn dyn_close<'a>(self: Box<Self>) -> BoxFuture<'a, Result<()>>
     where
@@ -151,6 +175,15 @@ impl<B: AsyncBus> DynAsyncBus for B {
 
     fn dyn_flush_tx(&self) -> Result<()> {
         self.flush_tx()
+    }
+
+    fn dyn_send_periodic(
+        &self,
+        frames: &[Frame],
+        period: Duration,
+        duration: Option<Duration>,
+    ) -> Result<Option<Box<dyn CyclicTask>>> {
+        self.send_periodic(frames, period, duration)
     }
 
     fn dyn_close<'a>(self: Box<Self>) -> BoxFuture<'a, Result<()>>
@@ -188,6 +221,15 @@ impl AsyncBus for Box<dyn DynAsyncBus> {
 
     fn flush_tx(&self) -> Result<()> {
         (**self).dyn_flush_tx()
+    }
+
+    fn send_periodic(
+        &self,
+        frames: &[Frame],
+        period: Duration,
+        duration: Option<Duration>,
+    ) -> Result<Option<Box<dyn CyclicTask>>> {
+        (**self).dyn_send_periodic(frames, period, duration)
     }
 
     async fn close(self) -> Result<()> {

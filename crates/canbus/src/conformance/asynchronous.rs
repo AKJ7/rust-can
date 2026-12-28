@@ -5,6 +5,7 @@
 //! ```
 
 use std::future::Future;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use tokio::time::timeout;
 use super::{ARRIVAL_TIMEOUT, ext_frame, std_frame};
 use crate::{
     AsyncBus, Capabilities, Direction, DynAsyncBus, ErrorClass, ErrorFrame, ErrorKind, FdFrame,
-    Filter, Frame, Message, Protocol, id,
+    Filter, Frame, Message, Periodic, Protocol, id,
 };
 
 /// How long a check waits for a frame that should not arrive.
@@ -190,6 +191,28 @@ pub async fn cancelled_recv_loses_nothing(h: &impl AsyncHarness) {
     );
 }
 
+/// Periodic frames arrive until stopped, and the bus that sends them doesn't receive them.
+pub async fn periodic(h: &impl AsyncHarness) {
+    let (a, b) = (h.open(false).await, h.open(false).await);
+    let a: Arc<dyn DynAsyncBus> = a.into();
+    let frame = std_frame(0x101, &[1]);
+    let task = Periodic::start_async(&a, std::slice::from_ref(&frame), Duration::from_millis(20))
+        .spawn()
+        .expect("can't send periodically");
+    for _ in 0..5 {
+        assert_eq!(recv(&b).await.frame, frame);
+    }
+    task.stop().expect("stop failed");
+    // One may have been on its way.
+    assert!(drain(&b).await.len() <= 1, "a stopped task still sends");
+    assert!(
+        timeout(Duration::from_millis(20), a.dyn_recv())
+            .await
+            .is_err(),
+        "a bus opened without own messages received its own periodic frames"
+    );
+}
+
 /// Closing a bus succeeds and leaves the others working.
 pub async fn close(h: &impl AsyncHarness) {
     let (a, b, c) = (
@@ -217,7 +240,7 @@ macro_rules! async_conformance_tests {
 
             $crate::async_conformance_tests!(@tests $harness;
                 send_and_receive, filters, own_messages, frame_kinds,
-                cancelled_recv_loses_nothing, close);
+                cancelled_recv_loses_nothing, periodic, close);
         }
     };
     (@tests $harness:expr; $($check:ident),*) => {

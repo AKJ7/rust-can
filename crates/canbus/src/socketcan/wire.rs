@@ -1,7 +1,7 @@
 //! Frames as `struct can_frame` and `struct canfd_frame`.
 
 use super::sys::{CLASSIC_MTU, FD_MTU};
-use crate::{DataFrame, FdFrame, Frame, FrameError, Id, IdExt as _, RemoteFrame, error_class, id};
+use crate::{DataFrame, ErrorFrame, FdFrame, Frame, FrameError, Id, IdExt as _, RemoteFrame, id};
 
 const EXTENDED: u32 = 0x8000_0000;
 const REMOTE: u32 = 0x4000_0000;
@@ -53,7 +53,7 @@ pub(super) fn decode(bytes: &[u8; FD_MTU], size: usize) -> Option<Result<Frame, 
     Some(if raw & ERROR != 0 {
         let mut data = [0; 8];
         data.copy_from_slice(&bytes[DATA..DATA + 8]);
-        Ok(error_class::decode(raw & EXTENDED_MASK, data).into())
+        Ok(ErrorFrame::from_linux(raw & EXTENDED_MASK, data).into())
     } else {
         frame(raw, len, flags, fd, &bytes[DATA..])
     })

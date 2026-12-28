@@ -17,7 +17,12 @@
 //! - **Timestamps** come from the adapter if it has them, else from the kernel.
 //!   Adapters whose clock doesn't show the time of day are aligned to the kernel's at
 //!   the first frame.
+//! - **Periodic sending** ([`Periodic`](crate::Periodic)) is done by the kernel's broadcast
+//!   manager. While the interface is down, it skips frames without an error. If another
+//!   program on this computer sends exactly the same frame as a periodic task of this
+//!   bus, the bus takes it for its own.
 
+mod bcm;
 mod bitrate;
 mod sys;
 mod wire;
@@ -43,9 +48,11 @@ pub use asynchronous::AsyncSocketCanBus;
 
 use crate::poll::{self, Interest};
 use crate::{
-    Bus, BusConfig, BusInfo, BusState, Capabilities, Channel, Direction, Error, ErrorKind, Filter,
-    Frame, Message, Options, Protocol, Result, SoftwareFilters, Timestamp, TimestampSource, Timing,
+    Bus, BusConfig, BusInfo, BusState, Capabilities, Channel, CyclicTask, Direction, Error,
+    ErrorKind, Filter, Frame, Message, Options, Protocol, Result, SoftwareFilters, Timestamp,
+    TimestampSource, Timing,
 };
+use bcm::BroadcastManager;
 use bitrate::Bitrates;
 
 /// The most filters the kernel takes (`CAN_RAW_FILTER_MAX`).
@@ -170,6 +177,9 @@ pub struct SocketCanBus {
     clock_offset: OnceLock<i128>,
     /// The kernel says only once that the interface is gone.
     gone: AtomicBool,
+    /// Sends periodic frames, if the kernel has it.
+    bcm: Option<BroadcastManager>,
+    receive_own_messages: bool,
 }
 
 impl SocketCanBus {
@@ -233,6 +243,15 @@ impl SocketCanBus {
         capabilities.set(Capabilities::OWN_MESSAGES, config.local_loopback);
         capabilities.set(Capabilities::ERROR_FRAMES, config.error_frames);
         capabilities.set(Capabilities::HARDWARE_TIMESTAMPS, hardware_timestamps);
+        // It always loops back, so it can't be used when that is not wanted.
+        let bcm = if config.local_loopback {
+            BroadcastManager::open(name)
+                .inspect_err(|e| log::info!("socketcan: no broadcast manager: {e}"))
+                .ok()
+        } else {
+            None
+        };
+        capabilities.set(Capabilities::PERIODIC, bcm.is_some());
         let protocol = if fd { Protocol::Fd } else { Protocol::Classic };
         let mut info = BusInfo::new("socketcan", name, protocol).with_capabilities(capabilities);
         // Informative only, so failing to read them doesn't matter.
@@ -248,6 +267,8 @@ impl SocketCanBus {
             filters: SoftwareFilters::new(),
             clock_offset: OnceLock::new(),
             gone: AtomicBool::new(false),
+            bcm,
+            receive_own_messages: config.receive_own_messages,
         })
     }
 
@@ -273,7 +294,17 @@ impl SocketCanBus {
                     continue;
                 }
             };
-            let direction = if received.own {
+            // The kernel only knows the frames of this very socket as its own.
+            let periodic = received.local
+                && !received.own
+                && self
+                    .bcm
+                    .as_ref()
+                    .is_some_and(|bcm| bcm.sent(&frame, received.software));
+            if periodic && !self.receive_own_messages {
+                continue;
+            }
+            let direction = if received.own || periodic {
                 Direction::Tx
             } else {
                 Direction::Rx
@@ -493,6 +524,25 @@ impl Bus for SocketCanBus {
         result.map_err(|e| self.failed("setting filters", e))?;
         self.filters.set(filters, false);
         Ok(())
+    }
+
+    fn send_periodic(
+        &self,
+        frames: &[Frame],
+        period: Duration,
+        duration: Option<Duration>,
+    ) -> Result<Option<Box<dyn CyclicTask>>> {
+        for frame in frames {
+            self.info.check_send(frame)?;
+        }
+        self.check_open()?;
+        let Some(bcm) = &self.bcm else {
+            return Ok(None);
+        };
+        let task = bcm
+            .start(frames, period, duration)
+            .map_err(|e| self.failed("sending periodically", e))?;
+        Ok(task.map(|task| Box::new(task) as Box<dyn CyclicTask>))
     }
 
     /// The controller's state. Virtual interfaces have none and are always active.
