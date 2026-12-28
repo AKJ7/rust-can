@@ -93,6 +93,28 @@ while let Some(msg) = bus.recv(None)? {
 `canbus::open` opens the same channels as a CAN bus, with LIN shown as CAN frames as Linux's
 `sllin` driver does. BLF files can hold LIN messages too.
 
+## ELM327, K-Line, J1850 and J1708
+
+`canbus::legacy` has CAN through ELM327 and OBDLink adapters, and vehicle buses from before
+CAN. Each of those has a trait with messages as they are:
+
+```rust
+let config = RawKLineConfig::new("/dev/ttyUSB0"); // a plain cable
+let link = config.open()?;
+let request = KLineFrame::physical(0x10, 0xF1, &[0x1A, 0x90])?;
+if let Some(answer) = link.request(&request, Duration::from_secs(1))? {
+    println!("{:02X?}", answer.data());
+}
+```
+
+`canbus::open` presents them as a CAN bus, with the header as the identifier, as CANExplorer
+does.
+
+## CAN XL
+
+SocketCAN sends and receives CAN XL frames on interfaces that have it, with Linux 6.2 or
+newer. The virtual bus has them too, and candump's log files.
+
 ## Python
 
 [python/](python) is a plugin for python-can: its programs can then use the backends here,
@@ -151,6 +173,11 @@ are on by default.
 | `udp_multicast` | Every system | stable | itself, but not on macOS |
 | `canexplorer_remote` | Every system | simulated | a simulated server |
 | `panda_udp` | Every system | simulated | a simulated panda, receiving only |
+| `elm327` | Every system | simulated | a simulated adapter |
+| `elm327_vpw` | Every system | simulated | a simulated adapter |
+| `elm327_kline` | Every system | simulated | a simulated adapter |
+| `kline_raw` | Windows, Linux, macOS | simulated | simulated control units |
+| `j1708` | Every system | simulated | a simulated bus |
 <!-- backend status: end -->
 
 - **stable:** passes the conformance suite on the real thing.
@@ -184,6 +211,10 @@ others:
 ```sh
 CANBUS_TEST_RIG="socketcan:can0@500k socketcan:can1@500k" cargo test --test rig
 ```
+
+The workflow `rig.yml` does that every night on a computer with adapters, once there is one.
+With PEAK adapters, [tests/trace-pcan](tests/trace-pcan/src/lib.rs) records what their library
+says, to find out where the simulated one behaves differently.
 
 CI generates the table above from its results. To update it, put the logs of the `test`
 and `vcan` jobs in a directory and run `tools/backend_status.py DIRECTORY --write README.md`.

@@ -5,8 +5,9 @@
 //! trait and opening buses by name ([`open`], [`open_default`]). The backends so far are
 //! the virtual bus, Linux's `SocketCAN`, socketcand, the adapters of PEAK, Kvaser,
 //! Vector and a dozen other vendors, adapters that look like a serial port, USB adapters with
-//! an open protocol, and buses over the network. Other crates can add theirs with
-//! [`register`], and [`detect`](detect::detect) finds out which channels there are.
+//! an open protocol, ELM327 adapters and buses from before CAN, and buses over the network.
+//! Other crates can add theirs with [`register`], and [`detect`](detect::detect) finds out
+//! which channels there are.
 //!
 //! ```
 //! use canbus::{DataFrame, FdFrame, Frame, id};
@@ -40,6 +41,8 @@
 //!   `lin` alone has the module without them, for adapters of Linux's `sllin` driver.
 //! - `slcan`, `serial`, `robotell`, `seeedstudio`, `usbcan_analyzer`, `gvret`: the
 //!   `serial` module, for adapters that look like a serial port.
+//! - `elm327`, `elm327_vpw`, `elm327_kline`, `kline_raw`, `j1708`: the `legacy` module, for
+//!   ELM327 adapters and for vehicle buses from before CAN: J1850 VPW, K-Line and J1708.
 //! - `gs_usb`, `cantact`, `canalystii`, `panda`: the `usb` module, for USB adapters with an
 //!   open protocol. (`usb` alone does nothing.)
 //! - `udp_multicast`, `canexplorer_remote`, `panda_udp`: the modules `udp_multicast`,
@@ -67,6 +70,17 @@ pub mod iscan;
 pub mod ixxat;
 #[cfg(all(feature = "kvaser", any(unix, windows)))]
 pub mod kvaser;
+#[cfg(all(
+    any(
+        feature = "elm327",
+        feature = "elm327_kline",
+        feature = "elm327_vpw",
+        feature = "j1708",
+        feature = "kline_raw"
+    ),
+    any(unix, windows)
+))]
+pub mod legacy;
 #[cfg(all(any(feature = "tosun", feature = "tosun_lin"), any(unix, windows)))]
 mod libtscan;
 #[cfg(all(feature = "lin", any(unix, windows)))]
@@ -97,7 +111,12 @@ mod registry;
 pub mod remote;
 #[cfg(all(
     any(
+        feature = "elm327",
+        feature = "elm327_kline",
+        feature = "elm327_vpw",
         feature = "gvret",
+        feature = "j1708",
+        feature = "kline_raw",
         feature = "robotell",
         feature = "seeedstudio",
         feature = "serial",

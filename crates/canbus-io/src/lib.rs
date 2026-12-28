@@ -53,7 +53,7 @@
 //! - **Error frames:** candump logs keep the details, ASC and CSV only that there was one, as BLF does here,
 //!   and TRC files here have none.
 //!   MF4 files have the kind of bus error, and `SQLite` files keep nothing but that there was one.
-//! - **CAN XL** frames can only be printed.
+//! - **CAN XL:** only candump logs hold these frames. They can also be printed.
 //! - **LIN:** only BLF files, with [`LogWriter::write_lin`] and
 //!   [`blf::Object::lin_message`]. [`read`] passes over LIN messages.
 //!

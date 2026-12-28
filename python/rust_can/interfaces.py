@@ -21,6 +21,24 @@ class RustCantactBus(RustBus):
     _name = "cantact"
 
 
+class RustElm327Bus(RustBus):
+    """The interface `rust_elm327`."""
+
+    _name = "elm327"
+
+
+class RustElm327KlineBus(RustBus):
+    """The interface `rust_elm327_kline`."""
+
+    _name = "elm327_kline"
+
+
+class RustElm327VpwBus(RustBus):
+    """The interface `rust_elm327_vpw`."""
+
+    _name = "elm327_vpw"
+
+
 class RustEtasBus(RustBus):
     """The interface `rust_etas`."""
 
@@ -51,10 +69,22 @@ class RustIXXATBus(RustBus):
     _name = "ixxat"
 
 
+class RustJ1708Bus(RustBus):
+    """The interface `rust_j1708`."""
+
+    _name = "j1708"
+
+
 class RustJ2534Bus(RustBus):
     """The interface `rust_j2534`."""
 
     _name = "j2534"
+
+
+class RustKLineRawBus(RustBus):
+    """The interface `rust_kline_raw`."""
+
+    _name = "kline_raw"
 
 
 class RustKvaserBus(RustBus):

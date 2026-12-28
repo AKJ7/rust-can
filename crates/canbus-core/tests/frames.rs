@@ -62,10 +62,12 @@ proptest! {
     }
 
     #[test]
-    fn xl_frames(priority in 0..=0x7FFu16, len in 1..=XL_MAX_LEN, sdt: u8, vcid: u8, af: u32) {
+    fn xl_frames(priority in 0..=0x7FFu16, len in 1..=XL_MAX_LEN, sdt: u8, vcid: u8, af: u32, sec: bool, rrs: bool) {
         let data: Vec<u8> = (0..len).map(|i| i.to_le_bytes()[0]).collect();
         let f = XlFrame::new(priority, &data).unwrap().with_sdt(sdt).with_vcid(vcid).with_af(af);
+        let f = f.with_sec(sec).with_rrs(rrs);
         prop_assert_eq!(f.data(), &data[..]);
         prop_assert_eq!((f.priority(), f.sdt(), f.vcid(), f.af()), (priority, sdt, vcid, af));
+        prop_assert_eq!((f.sec(), f.rrs()), (sec, rrs));
     }
 }

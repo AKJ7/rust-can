@@ -29,6 +29,8 @@ members = [
     "tests/sim-vector",
     "tests/sim-vector-lin",
     "tests/sim-zlg",
+    "tests/trace-core",
+    "tests/trace-pcan",
 ]
 
 [workspace.package]

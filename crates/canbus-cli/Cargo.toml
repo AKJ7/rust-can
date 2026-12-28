@@ -24,6 +24,7 @@ canbus = { workspace = true, features = [
     "kvaser_lin", "vector_lin", "tosun_lin", "slcan", "serial", "robotell", "seeedstudio",
     "usbcan_analyzer", "gvret", "gs_usb", "cantact", "canalystii", "panda",
     "udp_multicast", "canexplorer_remote", "tls", "panda_udp",
+    "elm327", "elm327_kline", "elm327_vpw", "j1708", "kline_raw",
 ] }
 canbus-io = { workspace = true, features = ["blf", "gz", "mf4", "sqlite"] }
 clap.workspace = true

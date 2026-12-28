@@ -43,18 +43,8 @@ impl Port {
     }
 
     pub(super) fn open(&self) -> Result<(Box<dyn Read + Send>, Box<dyn Output>)> {
-        let failed = |e: &dyn std::fmt::Display| {
-            Error::new(
-                ErrorKind::Initialization,
-                format!("can't open {}: {e}", self.address),
-            )
-        };
-        if self.address.is_empty() {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "the channel has to be a serial port, such as /dev/ttyUSB0 or COM5",
-            ));
-        }
+        let failed = |e: &dyn std::fmt::Display| self.failed(e);
+        self.check_address()?;
         if let Some((scheme, rest)) = self.address.split_once("://") {
             if scheme != "socket" {
                 return Err(Error::new(
@@ -66,21 +56,46 @@ impl Port {
             let clone = stream.try_clone().map_err(|e| failed(&e))?;
             return Ok((Box::new(stream), Box::new(clone)));
         }
-        self.open_serial().map_err(|e| {
-            let hint = if e.kind() == serialport::ErrorKind::Io(io::ErrorKind::PermissionDenied)
-                && cfg!(target_os = "linux")
-            {
-                " (on many systems, only members of the group `dialout` or `uucp` may)"
-            } else {
-                ""
-            };
-            failed(&format!("{e}{hint}"))
-        })
+        self.open_serial().map_err(|e| self.serial_failed(&e))
+    }
+
+    pub(crate) fn failed(&self, e: &dyn std::fmt::Display) -> Error {
+        Error::new(
+            ErrorKind::Initialization,
+            format!("can't open {}: {e}", self.address),
+        )
+    }
+
+    pub(crate) fn serial_failed(&self, e: &serialport::Error) -> Error {
+        let hint = if e.kind() == serialport::ErrorKind::Io(io::ErrorKind::PermissionDenied)
+            && cfg!(target_os = "linux")
+        {
+            " (on many systems, only members of the group `dialout` or `uucp` may)"
+        } else {
+            ""
+        };
+        self.failed(&format!("{e}{hint}"))
+    }
+
+    pub(crate) fn check_address(&self) -> Result<()> {
+        if self.address.is_empty() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "the channel has to be a serial port, such as /dev/ttyUSB0 or COM5",
+            ));
+        }
+        Ok(())
     }
 
     fn open_serial(&self) -> serialport::Result<(Box<dyn Read + Send>, Box<dyn Output>)> {
-        let mut port = serialport::new(&self.address, self.baud_rate)
-            .timeout(READ_TIMEOUT)
+        let mut port = self.builder().timeout(READ_TIMEOUT).open()?;
+        self.prepare(&mut *port);
+        let output = SerialOutput(port.try_clone()?);
+        Ok((Box::new(SerialInput(port)), Box::new(output)))
+    }
+
+    pub(crate) fn builder(&self) -> serialport::SerialPortBuilder {
+        serialport::new(&self.address, self.baud_rate)
             .flow_control(if self.rtscts {
                 FlowControl::Hardware
             } else {
@@ -91,7 +106,9 @@ impl Port {
             } else {
                 StopBits::One
             })
-            .open()?;
+    }
+
+    pub(crate) fn prepare(&self, port: &mut dyn SerialPort) {
         // Many USB adapters only send while these say that someone listens. Not everything
         // that looks like a serial port has them.
         let _ = port.write_data_terminal_ready(true);
@@ -99,12 +116,10 @@ impl Port {
             let _ = port.write_request_to_send(true);
         }
         let _ = port.clear(ClearBuffer::Input);
-        let output = SerialOutput(port.try_clone()?);
-        Ok((Box::new(SerialInput(port)), Box::new(output)))
     }
 }
 
-fn connect(address: &str) -> io::Result<TcpStream> {
+pub(crate) fn connect(address: &str) -> io::Result<TcpStream> {
     let mut last = None;
     for address in address.to_socket_addrs()? {
         match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {

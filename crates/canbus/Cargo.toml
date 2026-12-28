@@ -81,6 +81,16 @@ seeedstudio = ["dep:serialport"]
 usbcan_analyzer = ["dep:serialport"]
 # and ESP32RET, Macchina M2 and others that SavvyCAN supports
 gvret = ["dep:serialport"]
+# ELM327 and OBDLink adapters (canbus::legacy): CAN,
+elm327 = ["dep:serialport", "dep:libc"]
+# SAE J1850 VPW,
+elm327_vpw = ["dep:serialport", "dep:libc"]
+# and K-Line
+elm327_kline = ["dep:serialport", "dep:libc"]
+# K-Line through a plain cable (canbus::legacy::kline)
+kline_raw = ["dep:serialport", "dep:libc"]
+# SAE J1708 (canbus::legacy::j1708)
+j1708 = ["dep:serialport", "dep:libc"]
 # USB adapters with an open protocol (canbus::usb): candleLight and others that Linux's gs_usb driver knows,
 gs_usb = ["usb"]
 # CANtact,
@@ -141,6 +151,7 @@ canbus = { package = "rust-can", path = ".", features = [
     "conformance", "virtual", "tokio", "futures", "socketcand", "slcan", "serial", "robotell",
     "seeedstudio", "usbcan_analyzer", "gvret", "gs_usb", "cantact", "canalystii", "panda",
     "udp_multicast", "canexplorer_remote", "panda_udp",
+    "elm327", "elm327_kline", "elm327_vpw", "j1708", "kline_raw",
 ] }
 futures-util.workspace = true
 proptest.workspace = true

@@ -1,7 +1,7 @@
 # rust-can-io
 
 Reads and writes files of CAN messages, for `rust-can` or without it: Vector's BLF and ASC,
-candump's logs, PEAK's TRC, python-can's CSV, and python-can's human-readable lines
+candump's logs (also with CAN XL), PEAK's TRC, python-can's CSV, and python-can's human-readable lines
 (writing only). The text formats can be compressed (`.gz`).
 
 Two formats are cargo features that are off by default:

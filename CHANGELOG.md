@@ -13,6 +13,18 @@ Nothing here has been tested on a real adapter or with a vendor's driver.
   - `rp1210`: TMC RP1210.
   - The new crate `rust-can-bridge32` runs 32-bit drivers for 64-bit programs. Its protocol
     for J2534 is that of CANExplorer's bridge.
+- **CAN XL on SocketCAN:** used when the interface has it, from Linux 6.2, or asked for with
+  the option `xl`. `XlFrame` has the RRS bit. candump's log files hold CAN XL frames, and
+  `can send` and `can viewer` know them.
+- **ELM327 adapters and buses from before CAN:** five backends in `canbus::legacy`, tested
+  only against simulated adapters and control units. Each bus that isn't CAN has a trait of
+  its own, and `AsCan` presents it as a CAN bus as CANExplorer does. Adapters can be on a
+  serial port, Wi-Fi or, on Linux, classic Bluetooth.
+  - `elm327`: CAN through ELM327 and OBDLink adapters.
+  - `elm327_vpw`: J1850 VPW through the same.
+  - `elm327_kline`: K-Line (ISO 9141-2, ISO 14230) through the same.
+  - `kline_raw`: K-Line through a plain cable: ISO 14230 and VW's KW1281.
+  - `j1708`: J1708, through an RS-485 adapter.
 - **More vendors' adapters:** twelve backends, tested only against simulated libraries.
   - `tosun`: TOSUN, through libTSCAN, with CAN FD.
   - `zlg`: ZLG, through zlgcan, with CAN FD. Windows only.

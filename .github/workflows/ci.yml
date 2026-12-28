@@ -73,7 +73,11 @@ jobs:
             cargo +stable test --locked -p rust-can --test serial "$backend::" \
               | tee "status/$backend.simulated.log"
           done
-          for test in gs_usb=usb::gs cantact=usb::gs canalystii=usb::canalyst panda=usb::panda \
+          for test in elm327=elm327 elm327_vpw=j1850 elm327_kline=kline j1708=j1708; do
+            cargo +stable test --locked -p rust-can --test legacy "${test#*=}::" \
+              | tee "status/${test%%=*}.simulated.log"
+          done
+          for test in kline_raw=legacy::kline gs_usb=usb::gs cantact=usb::gs canalystii=usb::canalyst panda=usb::panda \
             panda_udp=panda_udp; do
             cargo +stable test --locked -p rust-can --lib "${test#*=}::" \
               | tee "status/${test%%=*}.simulated.log"

@@ -55,9 +55,15 @@ BACKENDS = {
     "udp_multicast": ("Every system", "itself, but not on macOS"),
     "canexplorer_remote": ("Every system", "a simulated server"),
     "panda_udp": ("Every system", "a simulated panda, receiving only"),
+    "elm327": ("Every system", "a simulated adapter"),
+    "elm327_vpw": ("Every system", "a simulated adapter"),
+    "elm327_kline": ("Every system", "a simulated adapter"),
+    "kline_raw": ("Windows, Linux, macOS", "simulated control units"),
+    "j1708": ("Every system", "a simulated bus"),
 }
-# These can't run the conformance suite, which sends. Their own tests have to do.
-RECEIVE_ONLY = {"panda_udp"}
+# These can't run the whole conformance suite: one doesn't send, some aren't CAN, and an ELM327
+# misses what others send while it sends. Their own tests have to do.
+OWN_TESTS = {"panda_udp", "elm327", "elm327_vpw", "elm327_kline", "kline_raw", "j1708"}
 START, END = "<!-- backend status: start -->\n", "<!-- backend status: end -->"
 
 
@@ -68,7 +74,7 @@ def passed(log: pathlib.Path) -> bool:
     text = log.read_text(encoding="utf-8", errors="replace")
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)
     results = re.findall(r"^test result: (\w+)", text, re.MULTILINE)
-    suite = r"\S+" if log.name.split(".")[0] in RECEIVE_ONLY else r"(\S+::)?(lin_)?conformance::\S+"
+    suite = r"\S+" if log.name.split(".")[0] in OWN_TESTS else r"(\S+::)?(lin_)?conformance::\S+"
     ran = re.search(rf"^test {suite} \.\.\. ok$", text, re.MULTILINE)
     return bool(ran) and bool(results) and all(r == "ok" for r in results)
 

@@ -27,6 +27,7 @@ canbus = { package = "rust-can", path = "../crates/canbus", default-features = f
     "kvaser_lin", "vector_lin", "tosun_lin", "slcan", "serial", "robotell", "seeedstudio",
     "usbcan_analyzer", "gvret", "gs_usb", "cantact", "canalystii", "panda", "udp_multicast",
     "canexplorer_remote", "tls", "panda_udp",
+    "elm327", "elm327_kline", "elm327_vpw", "j1708", "kline_raw",
 ] }
 canbus-io = { package = "rust-can-io", path = "../crates/canbus-io", features = ["blf", "gz", "mf4"] }
 log = "0.4"

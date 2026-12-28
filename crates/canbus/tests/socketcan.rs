@@ -6,6 +6,7 @@
 #![cfg(all(target_os = "linux", feature = "socketcan"))]
 
 use std::env;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -16,7 +17,7 @@ use canbus::socketcan::{SocketCanBus, SocketCanConfig};
 use canbus::{
     AsyncBus as _, Bus, BusConfig, BusState, Capabilities, ControllerState, DataFrame, Direction,
     DynAsyncBus, ErrorClass, ErrorKind, FdConfig, FdFrame, Filter, Frame, Periodic, Protocol,
-    RemoteFrame, TimestampSource, id, open, open_async,
+    RemoteFrame, TimestampSource, XlFrame, id, open, open_async,
 };
 use socketcan::nl::Mtu;
 use socketcan::{CanFdSocket, CanInterface, Socket as _};
@@ -32,6 +33,10 @@ struct Vcan {
 impl Vcan {
     /// `None` if these tests are off.
     fn new(fd: bool) -> Option<Self> {
+        Self::with_mtu(if fd { Mtu::Fd } else { Mtu::Standard })
+    }
+
+    fn with_mtu(mtu: Mtu) -> Option<Self> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         if env::var_os("CANBUS_TEST_VCAN").is_none() {
             eprintln!("skipped: run tools/test-vcan.sh");
@@ -44,14 +49,28 @@ impl Vcan {
         );
         let interface = CanInterface::create_vcan(&name, None)
             .expect("can't create a vcan interface: is the module loaded, and are you root?");
-        interface
-            .set_mtu(if fd { Mtu::Fd } else { Mtu::Standard })
-            .unwrap();
+        interface.set_mtu(mtu).unwrap();
         interface.bring_up().unwrap();
         Some(Self {
             name,
             interface: Some(interface),
         })
+    }
+
+    /// One for CAN XL. The `socketcan` crate doesn't have its MTU.
+    fn xl() -> Option<Self> {
+        let vcan = Self::new(true)?;
+        vcan.interface().bring_down().unwrap();
+        let set = Command::new("ip")
+            .args(["link", "set", &vcan.name, "mtu", "2060", "up"])
+            .status()
+            .expect("needs iproute2's ip");
+        // Before Linux 6.2.
+        if !set.success() {
+            eprintln!("skipped: this kernel has no CAN XL");
+            return None;
+        }
+        Some(vcan)
     }
 
     fn interface(&self) -> &CanInterface {
@@ -83,6 +102,15 @@ impl Drop for Vcan {
 macro_rules! vcan {
     ($fd:expr) => {
         match Vcan::new($fd) {
+            Some(vcan) => vcan,
+            None => return,
+        }
+    };
+}
+
+macro_rules! vcan_xl {
+    () => {
+        match Vcan::xl() {
             Some(vcan) => vcan,
             None => return,
         }
@@ -122,6 +150,124 @@ mod classic {
 
     canbus::conformance_tests!(vcan!(false));
     canbus::async_conformance_tests!(vcan!(false));
+}
+
+mod xl {
+    use super::*;
+
+    canbus::conformance_tests!(vcan_xl!());
+    canbus::async_conformance_tests!(vcan_xl!());
+}
+
+fn xl_frame(vcid: u8, len: usize) -> Frame {
+    XlFrame::new(0x123, &vec![0xA5; len])
+        .unwrap()
+        .with_vcid(vcid)
+        .with_sdt(6)
+        .with_af(0x1234_5678)
+        .with_sec(true)
+        .into()
+}
+
+#[test]
+fn xl_frames() {
+    let vcan = vcan_xl!();
+    let config = vcan.config().with_extra("xl", true);
+    let bus = open(config.clone()).unwrap();
+    let echo = BusConfig {
+        receive_own_messages: true,
+        ..config
+    };
+    let echo = open(echo).unwrap();
+    assert_eq!(bus.info().protocol, Protocol::Xl);
+    assert!(bus.info().capabilities.contains(Capabilities::XL));
+    // Of any virtual network, and of lengths that other frames have too.
+    for frame in [
+        xl_frame(0, 1),
+        xl_frame(0xFF, 4),
+        xl_frame(7, 60),
+        xl_frame(7, 2048),
+        FdFrame::new(id::standard(5).unwrap(), &[1; 12])
+            .unwrap()
+            .into(),
+        frame(1),
+    ] {
+        echo.send(&frame, SECOND).unwrap();
+        for (bus, direction) in [(&bus, Direction::Rx), (&echo, Direction::Tx)] {
+            let msg = bus.recv(SECOND).unwrap().unwrap();
+            assert_eq!((msg.frame, msg.direction), (frame.clone(), direction));
+        }
+    }
+
+    // Filters look at the priority alone, and each frame comes only once.
+    for filter in [
+        Filter::standard(0x123, 0x7FF),
+        Filter::any(0x123, 0x7FF),
+        Filter::any(0x123, 0x1FFF_FFFF),
+    ] {
+        bus.set_filters(&[filter]).unwrap();
+        for frame in [xl_frame(0, 1), xl_frame(9, 1), frame(1)] {
+            echo.send(&frame, SECOND).unwrap();
+            assert_eq!(
+                bus.recv(SECOND).unwrap().unwrap().frame,
+                frame,
+                "{filter:?}"
+            );
+        }
+        assert!(bus.recv(Some(Duration::ZERO)).unwrap().is_none());
+    }
+    bus.set_filters(&[Filter::extended(0x123, 0x7FF)]).unwrap();
+    echo.send(&xl_frame(0, 1), SECOND).unwrap();
+    assert!(bus.recv(Some(Duration::from_millis(20))).unwrap().is_none());
+}
+
+#[test]
+fn xl_frames_repeat_without_the_kernels_help() {
+    let vcan = vcan_xl!();
+    let (a, b): (Arc<dyn Bus>, _) = (vcan.bus().into(), vcan.bus());
+    let task = Periodic::start(&a, &[xl_frame(3, 100)], Duration::from_millis(5))
+        .spawn()
+        .unwrap();
+    for _ in 0..3 {
+        assert_eq!(b.recv(SECOND).unwrap().unwrap().frame, xl_frame(3, 100));
+    }
+    task.stop().unwrap();
+}
+
+#[test]
+fn xl_needs_an_interface_with_it() {
+    let vcan = vcan!(true);
+    let err = open(vcan.config().with_extra("xl", true)).err().unwrap();
+    assert_eq!(err.kind(), ErrorKind::Initialization);
+    let err = vcan.bus().send(&xl_frame(0, 1), SECOND).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput);
+}
+
+/// With can-utils, if a version is installed that has CAN XL.
+#[test]
+fn xl_frames_of_can_utils() {
+    let vcan = vcan_xl!();
+    let bus = vcan.bus();
+    let sent = Command::new("cansend")
+        .args([&vcan.name, "45123#81:06:12345678#11223344"])
+        .stderr(Stdio::null())
+        .status();
+    if !sent.is_ok_and(|s| s.success()) {
+        eprintln!("skipped: no cansend with CAN XL");
+        return;
+    }
+    let expected = XlFrame::new(0x123, &[0x11, 0x22, 0x33, 0x44])
+        .unwrap()
+        .with_vcid(0x45)
+        .with_sdt(6)
+        .with_af(0x1234_5678)
+        .with_sec(true);
+    let Frame::Xl(got) = bus.recv(SECOND).unwrap().unwrap().frame else {
+        panic!("not CAN XL");
+    };
+    // Versions differ in whether they pass the VCID on.
+    assert_eq!(got.clone().with_vcid(0x45), expected);
+    assert!(matches!(got.vcid(), 0 | 0x45));
 }
 
 fn frame(data: u8) -> Frame {

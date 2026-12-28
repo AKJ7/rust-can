@@ -1,0 +1,23 @@
+[package]
+name = "trace-pcan"
+description = "Records calls to PCAN-Basic, and repeats them on the simulated one"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+trace-core = { path = "../trace-core" }
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["pcan"] }
+sim-core = { path = "../sim-core" }
+# Only to be built, as what is recorded and repeated here
+sim-pcan = { path = "../sim-pcan" }
+
+[lints]
+workspace = true

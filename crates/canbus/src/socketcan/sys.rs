@@ -1,6 +1,6 @@
 //! The system calls the `socketcan` crate has no safe form for: receiving with the
-//! message flags, which tell our own frames from others', reading the MTU, and sockets of
-//! the broadcast manager.
+//! message flags, which tell our own frames from others', reading the MTU, CAN XL, and
+//! sockets of the broadcast manager.
 #![allow(unsafe_code)]
 
 use std::ffi::CString;
@@ -12,6 +12,18 @@ use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 pub(super) const FD_MTU: usize = 72;
 /// `CAN_MTU`: the size of `struct can_frame`.
 pub(super) const CLASSIC_MTU: usize = 16;
+/// `CANXL_MTU`: the size of `struct canxl_frame`.
+pub(super) const XL_MTU: usize = 2060;
+/// `CANXL_MIN_MTU`: the least that an interface for CAN XL has.
+pub(super) const XL_MIN_MTU: usize = 76;
+
+// From `linux/can/raw.h`.
+const CAN_RAW_XL_FRAMES: libc::c_int = 7;
+const CAN_RAW_XL_VCID_OPTS: libc::c_int = 8;
+/// Send the VCID that a frame has, instead of 0.
+const VCID_TX_PASS: u8 = 0x02;
+/// Receive the VCIDs that a mask chooses, instead of only 0.
+const VCID_RX_FILTER: u8 = 0x04;
 
 /// Room for a `SCM_TIMESTAMPING` control message, aligned as `cmsghdr` needs.
 #[repr(C)]
@@ -23,7 +35,6 @@ union Control {
 /// A received frame, as the kernel gave it.
 #[derive(Debug)]
 pub(super) struct Received {
-    pub(super) bytes: [u8; FD_MTU],
     pub(super) len: usize,
     /// Whether this very socket sent it.
     pub(super) own: bool,
@@ -47,9 +58,9 @@ fn nanos(t: libc::timespec) -> Option<u64> {
     (total != 0).then_some(total)
 }
 
-/// Receives one frame, without waiting on a non-blocking socket.
-pub(super) fn receive(fd: BorrowedFd<'_>) -> io::Result<Received> {
-    let mut bytes = [0u8; FD_MTU];
+/// Receives one frame, without waiting on a non-blocking socket. A longer one than fits is
+/// cut off.
+pub(super) fn receive(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> io::Result<Received> {
     let mut control = Control { bytes: [0; 128] };
     let mut iov = libc::iovec {
         iov_base: bytes.as_mut_ptr().cast(),
@@ -96,13 +107,43 @@ pub(super) fn receive(fd: BorrowedFd<'_>) -> io::Result<Received> {
         header = unsafe { libc::CMSG_NXTHDR(&raw const msg, header) };
     }
     Ok(Received {
-        bytes,
         len,
         own: msg.msg_flags & libc::MSG_CONFIRM != 0,
         local: msg.msg_flags & libc::MSG_DONTROUTE != 0,
         software,
         hardware,
     })
+}
+
+fn set_option(fd: BorrowedFd<'_>, name: libc::c_int, value: &[u8]) -> io::Result<()> {
+    #[allow(clippy::cast_possible_truncation)] // a few bytes
+    // SAFETY: the pointer and length are those of `value`, which the kernel only reads.
+    let result = unsafe {
+        libc::setsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_CAN_RAW,
+            name,
+            value.as_ptr().cast(),
+            value.len() as libc::socklen_t,
+        )
+    };
+    if result < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Makes a raw socket send and receive CAN XL frames too. Linux 6.2 has them.
+pub(super) fn enable_xl(fd: BorrowedFd<'_>) -> io::Result<()> {
+    let on: libc::c_int = 1;
+    set_option(fd, CAN_RAW_XL_FRAMES, &on.to_ne_bytes())
+}
+
+/// Lets XL frames of all virtual networks through, as they are. Linux 6.9 has this.
+pub(super) fn pass_vcids(fd: BorrowedFd<'_>) -> io::Result<()> {
+    // `struct can_raw_vcid_options`: flags, VCID to send, VCID to receive, and its mask.
+    let options = [VCID_TX_PASS | VCID_RX_FILTER, 0, 0, 0];
+    set_option(fd, CAN_RAW_XL_VCID_OPTS, &options)
 }
 
 /// The MTU of a network interface.

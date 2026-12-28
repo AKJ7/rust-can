@@ -151,6 +151,16 @@ const BUILTIN: &[Builtin] = &[
     Builtin::new("vector_lin", crate::lin::open_as_can)
         .detecting(crate::vector::lin::detect)
         .checking(crate::vector::lin::check),
+    #[cfg(all(feature = "elm327", any(unix, windows)))]
+    Builtin::new("elm327", crate::legacy::elm327::open).detecting(crate::legacy::elm327::detect),
+    #[cfg(all(feature = "elm327_kline", any(unix, windows)))]
+    Builtin::new("elm327_kline", crate::legacy::kline::open_elm327),
+    #[cfg(all(feature = "elm327_vpw", any(unix, windows)))]
+    Builtin::new("elm327_vpw", crate::legacy::j1850::open),
+    #[cfg(all(feature = "j1708", any(unix, windows)))]
+    Builtin::new("j1708", crate::legacy::j1708::open),
+    #[cfg(all(feature = "kline_raw", any(unix, windows)))]
+    Builtin::new("kline_raw", crate::legacy::kline::open_raw),
     #[cfg(all(feature = "gvret", any(unix, windows)))]
     Builtin::new("gvret", crate::serial::gvret::open),
     #[cfg(all(feature = "robotell", any(unix, windows)))]
@@ -201,12 +211,17 @@ pub(crate) const FEATURES: &[&str] = &[
     "canalystii",
     "canexplorer_remote",
     "cantact",
+    "elm327",
+    "elm327_kline",
+    "elm327_vpw",
     "etas",
     "gs_usb",
     "gvret",
     "iscan",
     "ixxat",
+    "j1708",
     "j2534",
+    "kline_raw",
     "kvaser",
     "kvaser_lin",
     "neousys",
@@ -236,10 +251,6 @@ pub(crate) const FEATURES: &[&str] = &[
     "virtual",
     "zlg",
 ];
-
-/// Interfaces of python-can and `CANExplorer` that have no backend here yet, so that
-/// opening one says so instead of calling the name unknown.
-const PLANNED: &[&str] = &["elm327", "elm327_kline", "elm327_vpw", "j1708", "kline_raw"];
 
 static REGISTERED: RwLock<BTreeMap<String, Arc<OpenFn>>> = RwLock::new(BTreeMap::new());
 
@@ -344,8 +355,6 @@ fn missing(name: &str) -> String {
         "socketcan: only Linux has it; socketcand reaches a Linux computer's interfaces".to_owned()
     } else if FEATURES.contains(&name) {
         format!("{name}: built without the `{name}` feature")
-    } else if PLANNED.contains(&name) {
-        format!("{name}: this version of canbus has no backend for it yet")
     } else {
         format!(
             "unknown interface `{name}` (available: {})",
@@ -400,7 +409,6 @@ mod tests {
             assert_eq!(err.kind(), ErrorKind::Unavailable);
             err.message().to_owned()
         };
-        assert!(message("elm327").contains("no backend for it yet"));
         assert!(message("nonsense").contains("unknown interface `nonsense`"));
         #[cfg(not(feature = "virtual"))]
         assert_eq!(
