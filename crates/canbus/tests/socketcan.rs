@@ -6,6 +6,7 @@
 #![cfg(all(target_os = "linux", feature = "socketcan"))]
 
 use std::env;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -14,8 +15,8 @@ use canbus::conformance::asynchronous::{AsyncHarness, block_on};
 use canbus::socketcan::{SocketCanBus, SocketCanConfig};
 use canbus::{
     AsyncBus as _, Bus, BusConfig, BusState, Capabilities, ControllerState, DataFrame, Direction,
-    DynAsyncBus, ErrorClass, ErrorKind, FdConfig, FdFrame, Filter, Frame, Protocol, RemoteFrame,
-    TimestampSource, id, open, open_async,
+    DynAsyncBus, ErrorClass, ErrorKind, FdConfig, FdFrame, Filter, Frame, Periodic, Protocol,
+    RemoteFrame, TimestampSource, id, open, open_async,
 };
 use socketcan::nl::Mtu;
 use socketcan::{CanFdSocket, CanInterface, Socket as _};
@@ -344,4 +345,120 @@ fn other_networks_are_refused() {
     let _on = vcan!(false);
     let err = open(BusConfig::new("socketcan", "lo")).err().unwrap();
     assert_eq!(err.kind(), ErrorKind::Initialization);
+}
+
+/// The kernel sends periodic frames, at the right times and as often as asked.
+#[test]
+fn the_broadcast_manager_sends_periodically() {
+    let vcan = vcan!(true);
+    let (a, b): (Arc<dyn Bus>, _) = (vcan.bus().into(), vcan.bus());
+    assert!(a.info().capabilities.contains(Capabilities::PERIODIC));
+    let period = Duration::from_millis(10);
+    let fd = |n: u8| -> Frame {
+        FdFrame::new(id::extended(0x123).unwrap(), &[n; 64])
+            .unwrap()
+            .with_brs(true)
+            .into()
+    };
+    let task = Periodic::start(&a, &[fd(1), fd(2)], period)
+        .duration(Duration::from_millis(95))
+        .spawn()
+        .unwrap();
+    assert!(task.is_on_adapter());
+    assert!(task.is_running());
+    assert_eq!(task.stats(), None);
+    let mut times = Vec::new();
+    while let Some(msg) = b.recv(Some(Duration::from_millis(100))).unwrap() {
+        let n = if times.len() % 2 == 0 { 1 } else { 2 };
+        assert_eq!((msg.frame, msg.direction), (fd(n), Direction::Rx));
+        times.push(msg.timestamp.as_nanos());
+    }
+    assert_eq!(times.len(), 10);
+    let mean = (times[9] - times[0]) / 9;
+    assert!(mean.abs_diff(10_000_000) < 1_000_000, "{mean} ns");
+    assert!(!task.is_running());
+    assert_eq!(
+        task.update(&[fd(1), fd(2)]).unwrap_err().kind(),
+        ErrorKind::Closed
+    );
+    task.stop().unwrap();
+}
+
+/// What the broadcast manager can't do, a thread does.
+#[test]
+fn some_periodic_tasks_need_a_thread() {
+    let vcan = vcan!(true);
+    let (a, b): (Arc<dyn Bus>, _) = (vcan.bus().into(), vcan.bus());
+    let period = Duration::from_millis(5);
+    let fd = FdFrame::new(id::standard(1).unwrap(), &[]).unwrap().into();
+    let mixed = Periodic::start(&a, &[frame(1), fd], period)
+        .spawn()
+        .unwrap();
+    assert!(!mixed.is_on_adapter());
+    drop(mixed);
+    let modified = Periodic::start(&a, &[frame(1)], period).modifier(|_| {});
+    assert!(!modified.spawn().unwrap().is_on_adapter());
+
+    let mut config = SocketCanConfig::new(&vcan.name);
+    config.local_loopback = false;
+    let silent = SocketCanBus::open(&config).unwrap();
+    assert!(!silent.info().capabilities.contains(Capabilities::PERIODIC));
+    let silent: Arc<dyn Bus> = Arc::new(silent);
+    while b.recv(Some(Duration::from_millis(20))).unwrap().is_some() {}
+    let task = Periodic::start(&silent, &[frame(1)], period)
+        .spawn()
+        .unwrap();
+    assert!(!task.is_on_adapter());
+    assert!(b.recv(Some(Duration::from_millis(50))).unwrap().is_none());
+}
+
+/// Frames from the broadcast manager count as the bus's own, also while they change.
+#[test]
+fn periodic_frames_are_own_messages() {
+    let vcan = vcan!(false);
+    let a: Arc<dyn Bus> = vcan.bus().into();
+    let echo: Arc<dyn Bus> = open(BusConfig {
+        receive_own_messages: true,
+        ..vcan.config()
+    })
+    .unwrap()
+    .into();
+    let period = Duration::from_millis(1);
+    let task = Periodic::start(&a, &[frame(0)], period).spawn().unwrap();
+    for n in 1..100 {
+        std::thread::sleep(Duration::from_micros(1500));
+        task.update(&[frame(n)]).unwrap();
+    }
+    task.stop().unwrap();
+    assert!(a.recv(Some(Duration::from_millis(20))).unwrap().is_none());
+    // The other bus is another node, for which they are not own.
+    let msg = echo.recv(SECOND).unwrap().unwrap();
+    assert_eq!(msg.direction, Direction::Rx);
+    while echo.recv(Some(Duration::ZERO)).unwrap().is_some() {}
+
+    let _task = Periodic::start(&echo, &[frame(200)], period)
+        .spawn()
+        .unwrap();
+    let msg = echo.recv(SECOND).unwrap().unwrap();
+    assert_eq!((msg.frame, msg.direction), (frame(200), Direction::Tx));
+}
+
+#[test]
+fn closing_the_bus_ends_its_periodic_tasks() {
+    let mut vcan = vcan!(false);
+    let (a, b): (Arc<dyn Bus>, _) = (vcan.bus().into(), vcan.bus());
+    let period = Duration::from_millis(2);
+    let task = Periodic::start(&a, &[frame(1)], period).spawn().unwrap();
+    b.recv(SECOND).unwrap().unwrap();
+    drop(a);
+    assert!(!task.is_running());
+    while b.recv(Some(Duration::ZERO)).unwrap().is_some() {}
+    assert!(b.recv(Some(Duration::from_millis(30))).unwrap().is_none());
+    task.stop().unwrap();
+
+    // Without its interface, a task can still be stopped.
+    let c: Arc<dyn Bus> = vcan.bus().into();
+    let task = Periodic::start(&c, &[frame(1)], period).spawn().unwrap();
+    vcan.delete();
+    task.stop().unwrap();
 }

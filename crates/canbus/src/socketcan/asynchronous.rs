@@ -1,12 +1,15 @@
 //! `SocketCAN` on tokio's reactor, without a thread.
 #![allow(unsafe_code)]
 
+use std::time::Duration;
+
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
 use super::{QUEUE_FULL_PAUSE, Sent, SocketCanBus};
 use crate::{
-    AsyncBus, Bus as _, BusInfo, BusState, Error, ErrorKind, Filter, Frame, Message, Result,
+    AsyncBus, Bus as _, BusInfo, BusState, CyclicTask, Error, ErrorKind, Filter, Frame, Message,
+    Result,
 };
 
 /// What to watch the socket for. Errors are separate: when the interface goes away, the
@@ -87,5 +90,14 @@ impl AsyncBus for AsyncSocketCanBus {
 
     fn state(&self) -> Result<BusState> {
         self.bus().state()
+    }
+
+    fn send_periodic(
+        &self,
+        frames: &[Frame],
+        period: Duration,
+        duration: Option<Duration>,
+    ) -> Result<Option<Box<dyn CyclicTask>>> {
+        self.bus().send_periodic(frames, period, duration)
     }
 }

@@ -91,6 +91,7 @@ macro_rules! vendor_library {
             $($($(#[$ometa])* pub $ofn:
                 ::core::option::Option<unsafe extern $abi fn($($oarg: $oty),*) $(-> $oret)?>,)*)?
             /// The library the functions are in.
+            #[allow(dead_code)]
             pub library: $crate::ffi::Library,
         }
 

@@ -19,33 +19,29 @@
 //! - Error frames say what kind of error it was, but not the details, and only arrive
 //!   if the server was started with an error mask (`-e`).
 
-use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::net::{Ipv4Addr, Shutdown, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::detect::{DetectOptions, Detected};
+use crate::wire::{Queue, is_timeout, lock, write_command};
 use crate::{
-    Bus, BusConfig, BusInfo, Capabilities, Channel, DataFrame, Error, ErrorKind, FdFrame, Filter,
-    Frame, Id, IdExt as _, Message, Options, Protocol, Result, SoftwareFilters, Timestamp,
-    TimestampSource, error_class, id,
+    Bus, BusConfig, BusInfo, Capabilities, Channel, DataFrame, Error, ErrorFrame, ErrorKind,
+    FdFrame, Filter, Frame, Id, IdExt as _, Message, Options, Protocol, Result, SoftwareFilters,
+    Timestamp, TimestampSource, id,
 };
 
 const DEFAULT_PORT: u16 = 29536;
 /// How long connecting and each answer while opening may take.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long the rest of a command may take once its start was sent.
-const FINISH_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest element the server sends is a CAN FD frame of about 180 bytes.
 const MAX_ELEMENT: usize = 4096;
-/// Received messages kept. When full, the oldest is dropped.
-const RX_QUEUE_SIZE: usize = 65_536;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
+/// Where servers report themselves, and a bit more than how often they do.
+const BEACON_PORT: u16 = 42000;
+const BEACON_INTERVAL: Duration = Duration::from_millis(3100);
 
 /// How to open a [`SocketcandBus`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,76 +103,66 @@ pub(crate) fn open(config: &BusConfig) -> Result<Box<dyn Bus>> {
     Ok(Box::new(SocketcandBus::open(&config.try_into()?)?))
 }
 
-/// What the receiving thread shares with the bus.
-#[derive(Debug, Default)]
-struct Queue {
-    state: Mutex<QueueState>,
-    ready: Condvar,
+/// The interfaces of the servers that report themselves in the local network.
+pub(crate) fn detect(options: &DetectOptions) -> Result<Vec<Detected>> {
+    let failed = |e: io::Error| {
+        let message = format!("socketcand: can't listen for servers on port {BEACON_PORT}: {e}");
+        Error::new(ErrorKind::Operation, message).with_source(e)
+    };
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, BEACON_PORT)).map_err(failed)?;
+    // With some time left to answer.
+    let patience = BEACON_INTERVAL.min(options.timeout.mul_f32(0.9));
+    listen(&socket, Instant::now() + patience).map_err(failed)
 }
 
-#[derive(Debug, Default)]
-struct QueueState {
-    messages: VecDeque<Message>,
-    /// Why no more will arrive.
-    closed: Option<String>,
-    overflowed: bool,
+fn listen(socket: &UdpSocket, deadline: Instant) -> io::Result<Vec<Detected>> {
+    let mut buffer = [0; MAX_ELEMENT];
+    let mut found: Vec<Detected> = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(found);
+        }
+        socket.set_read_timeout(Some(left))?;
+        let len = match socket.recv(&mut buffer) {
+            Ok(len) => len,
+            Err(e) if is_timeout(&e) || e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let beacon = String::from_utf8_lossy(&buffer[..len]);
+        for detected in parse_beacon(&beacon).unwrap_or_default() {
+            if !found.contains(&detected) {
+                found.push(detected);
+            }
+        }
+    }
 }
 
-impl Queue {
-    fn push(&self, msg: Message) {
-        let mut state = lock(&self.state);
-        if state.messages.len() >= RX_QUEUE_SIZE {
-            state.messages.pop_front();
-            if !state.overflowed {
-                log::warn!("socketcand: the receive queue is full, dropping the oldest messages");
-                state.overflowed = true;
-            }
-        }
-        state.messages.push_back(msg);
-        drop(state);
-        self.ready.notify_one();
-    }
-
-    fn close(&self, why: String) {
-        lock(&self.state).closed.get_or_insert(why);
-        self.ready.notify_all();
-    }
-
-    fn check_open(&self) -> Result<()> {
-        match &lock(&self.state).closed {
-            Some(why) => Err(Error::new(ErrorKind::Closed, why.clone())),
-            None => Ok(()),
-        }
-    }
-
-    /// Messages received before the connection closed are still returned.
-    fn pop(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
-        // A timeout too long to represent is the same as none.
-        let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
-        let mut state = lock(&self.state);
-        loop {
-            if let Some(msg) = state.messages.pop_front() {
-                return Ok(Some(msg));
-            }
-            if let Some(why) = &state.closed {
-                return Err(Error::new(ErrorKind::Closed, why.clone()));
-            }
-            state = if let Some(deadline) = deadline {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Ok(None);
-                }
-                self.ready
-                    .wait_timeout(state, remaining)
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0
-            } else {
-                self.ready
-                    .wait(state)
-                    .unwrap_or_else(PoisonError::into_inner)
-            };
-        }
-    }
+/// `<CANBeacon name="pi" …><URL>can://10.0.0.1:29536</URL><Bus name="can0"/></CANBeacon>`
+fn parse_beacon(text: &str) -> Option<Vec<Detected>> {
+    let attribute = |element: &str| {
+        let (_, value) = element.split_once("name=\"")?;
+        Some(value.split_once('"')?.0.to_owned())
+    };
+    let (_, beacon) = text.split_once("<CANBeacon")?;
+    let (head, body) = beacon.split_once('>')?;
+    let server = attribute(head).unwrap_or_default();
+    let (_, url) = body.split_once("<URL>")?;
+    let (url, _) = url.split_once("</URL>")?;
+    let (host, port) = url
+        .trim()
+        .strip_prefix("can://")?
+        .trim_end_matches('/')
+        .rsplit_once(':')?;
+    let port: u16 = port.parse().ok()?;
+    let buses = body.split("<Bus").skip(1).filter_map(|bus| {
+        let name = attribute(bus.split('>').next()?)?;
+        let config = BusConfig::new("socketcand", name)
+            .with_extra("host", host)
+            .with_extra("port", i64::from(port));
+        Some(Detected::new(config, format!("on the server {server}")))
+    });
+    Some(buses.collect())
 }
 
 /// A CAN interface of a socketcand server.
@@ -221,7 +207,7 @@ impl SocketcandBus {
         let clone = || elements.stream.try_clone();
         let writer = clone().map_err(|e| failed("using", e))?;
         let connection = clone().map_err(|e| failed("using", e))?;
-        let queue = Arc::<Queue>::default();
+        let queue = Arc::new(Queue::new("socketcand"));
         let thread = thread::Builder::new()
             .name("canbus-socketcand".into())
             .spawn({
@@ -276,7 +262,7 @@ impl Bus for SocketcandBus {
         })?;
         self.queue.check_open()?;
         let mut writer = lock(&self.writer);
-        write_command(&mut writer, command.as_bytes(), timeout).map_err(|e| {
+        write_command(&mut *writer, command.as_bytes(), timeout).map_err(|e| {
             if is_timeout(&e) {
                 return Error::new(ErrorKind::Timeout, "the connection to socketcand is stuck");
             }
@@ -347,38 +333,6 @@ fn receive(elements: &mut Elements<TcpStream>, queue: &Queue, channel: &Channel)
             Err(e) => return format!("the connection to socketcand broke: {e}"),
         }
     }
-}
-
-fn is_timeout(e: &io::Error) -> bool {
-    // Which one it is depends on the system.
-    matches!(
-        e.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-    )
-}
-
-/// Writes a whole command, or nothing if the timeout runs out.
-fn write_command(
-    stream: &mut TcpStream,
-    command: &[u8],
-    timeout: Option<Duration>,
-) -> io::Result<()> {
-    // Zero is not allowed, and means "don't wait" here.
-    stream.set_write_timeout(timeout.map(|t| t.max(Duration::from_millis(1))))?;
-    let written = loop {
-        match stream.write(command) {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            other => break other?,
-        }
-    };
-    if written == command.len() {
-        return Ok(());
-    }
-    // Half a command would garble the next one.
-    stream.set_write_timeout(Some(FINISH_TIMEOUT))?;
-    stream
-        .write_all(&command[written..])
-        .map_err(|e| io::Error::new(io::ErrorKind::BrokenPipe, e))
 }
 
 /// Splits what the server sends into its `< … >` elements.
@@ -458,7 +412,7 @@ fn parse(element: &str) -> Option<Message> {
     let raw = u32::from_str_radix(digits, 16).ok()?;
     if kind == "error" {
         let timestamp = parse_timestamp(words.next()?)?;
-        let error = error_class::decode(raw, [0; 8]);
+        let error = ErrorFrame::from_linux(raw, [0; 8]);
         return Some(Message::new(error.into(), timestamp));
     }
     let id = if digits.len() > 3 {
@@ -571,6 +525,26 @@ mod tests {
             "frame 123 1.0 000102030405060708",
         ] {
             assert!(parse(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn servers_report_themselves() {
+        let beacon = "<CANBeacon name=\"pi\" type=\"SocketCAN\" description=\"socketcand\">\n\
+             <URL>can://10.0.0.1:28600</URL><Bus name=\"can0\"/><Bus name=\"vcan1\"/></CANBeacon>";
+        let input = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let output = UdpSocket::bind("127.0.0.1:0").unwrap();
+        output.connect(input.local_addr().unwrap()).unwrap();
+        for datagram in ["nonsense", "<CANBeacon", beacon, beacon] {
+            output.send(datagram.as_bytes()).unwrap();
+        }
+        let found = listen(&input, Instant::now() + Duration::from_millis(200)).unwrap();
+        let channels: Vec<&str> = found.iter().map(|d| d.config.channel.as_str()).collect();
+        assert_eq!(channels, ["can0", "vcan1"]);
+        let config = SocketcandConfig::try_from(&found[1].config).unwrap();
+        assert_eq!((config.host.as_str(), config.port), ("10.0.0.1", 28600));
+        for end in 0..beacon.len() {
+            let _ = parse_beacon(&beacon[..end]);
         }
     }
 

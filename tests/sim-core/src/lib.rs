@@ -9,13 +9,14 @@
 //! one library only.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::SystemTime;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, SystemTime};
 
 use canbus_core::{ErrorClass, ErrorFrame, Frame, Protocol, ProtocolViolation};
 
 mod event;
 pub use event::Event;
+pub mod testing;
 
 /// How to open a [`Port`].
 #[derive(Debug, Clone, Copy)]
@@ -24,8 +25,12 @@ pub struct PortConfig {
     pub protocol: Protocol,
     /// How many received frames the driver keeps.
     pub queue_size: usize,
-    /// Whether the port receives what it sends.
+    /// Whether the port receives what it sends, until [`Port::set_echo`].
     pub echo: bool,
+    /// For drivers that open one adapter channel several times: which one this port
+    /// belongs to. Ports of the same node only hear each other after
+    /// [`Port::set_local_echo`].
+    pub node: Option<u32>,
 }
 
 /// A frame in a port's receive queue.
@@ -37,6 +42,8 @@ pub struct Received {
     pub time: SystemTime,
     /// Whether this port sent it.
     pub own: bool,
+    /// Whether another port of the same node sent it.
+    pub local: bool,
 }
 
 /// Why a port refused to send.
@@ -46,6 +53,8 @@ pub enum Refused {
     Protocol,
     /// The controller is bus-off.
     BusOff,
+    /// The port was taken off the bus with [`Port::set_online`].
+    Offline,
 }
 
 #[derive(Debug)]
@@ -53,13 +62,21 @@ struct Shared {
     config: PortConfig,
     state: Mutex<State>,
     event: Event,
+    arrived: Condvar,
 }
 
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)] // independent switches
 struct State {
     queue: VecDeque<Received>,
     overrun: bool,
     bus_off: bool,
+    offline: bool,
+    echo: bool,
+    local_echo: bool,
+    /// An event the program gave the driver, by its handle.
+    #[cfg(windows)]
+    program_event: isize,
 }
 
 type Channels = BTreeMap<String, Vec<Weak<Shared>>>;
@@ -72,6 +89,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Shared {
     fn push(&self, received: Received) {
         let mut state = lock(&self.state);
+        if state.offline || (received.own && !state.echo) || (received.local && !state.local_echo) {
+            return;
+        }
         if state.queue.len() >= self.config.queue_size {
             // As drivers do: the new frame is lost, and the next read says so.
             state.overrun = true;
@@ -80,6 +100,9 @@ impl Shared {
         state.queue.push_back(received);
         // Under the lock, so that it can't cross with the reset in `read`.
         self.event.set();
+        #[cfg(windows)]
+        event::set_raw(state.program_event);
+        self.arrived.notify_all();
     }
 }
 
@@ -99,8 +122,12 @@ impl Port {
     pub fn open(channel: &str, config: PortConfig) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             config,
-            state: Mutex::default(),
+            state: Mutex::new(State {
+                echo: config.echo,
+                ..State::default()
+            }),
             event: Event::new()?,
+            arrived: Condvar::new(),
         });
         lock(&CHANNELS)
             .entry(channel.to_owned())
@@ -121,8 +148,14 @@ impl Port {
         if matches!(frame, Frame::Error(_)) || frame.protocol() > self.shared.config.protocol {
             return Err(Refused::Protocol);
         }
-        if lock(&self.shared.state).bus_off {
-            return Err(Refused::BusOff);
+        {
+            let state = lock(&self.shared.state);
+            if state.bus_off {
+                return Err(Refused::BusOff);
+            }
+            if state.offline {
+                return Err(Refused::Offline);
+            }
         }
         let time = SystemTime::now();
         // Held throughout, so that every port sees the same order.
@@ -131,9 +164,8 @@ impl Port {
         ports.retain(|p| p.strong_count() > 0);
         for port in ports.iter().filter_map(Weak::upgrade) {
             let own = Arc::ptr_eq(&port, &self.shared);
-            if own && !port.config.echo {
-                continue;
-            }
+            let node = self.shared.config.node;
+            let local = !own && node.is_some() && node == port.config.node;
             let frame = if frame.protocol() > port.config.protocol {
                 // What a classic controller makes of an FD frame.
                 ErrorFrame::new(ErrorClass::PROTOCOL)
@@ -142,7 +174,12 @@ impl Port {
             } else {
                 frame.clone()
             };
-            port.push(Received { frame, time, own });
+            port.push(Received {
+                frame,
+                time,
+                own,
+                local,
+            });
         }
         Ok(())
     }
@@ -155,6 +192,49 @@ impl Port {
             self.shared.event.reset();
         }
         received
+    }
+
+    /// Waits until there is a received frame. `false` means the timeout ran out.
+    pub fn wait(&self, timeout: Duration) -> bool {
+        let state = lock(&self.shared.state);
+        let (state, _) = self
+            .shared
+            .arrived
+            .wait_timeout_while(state, timeout, |s| s.queue.is_empty())
+            .unwrap_or_else(PoisonError::into_inner);
+        !state.queue.is_empty()
+    }
+
+    /// Puts a frame in this port's queue alone, such as an error only it saw.
+    pub fn inject(&self, frame: impl Into<Frame>) {
+        self.shared.push(Received {
+            frame: frame.into(),
+            time: SystemTime::now(),
+            own: false,
+            local: false,
+        });
+    }
+
+    /// Goes on or off the bus. Ports start on it.
+    pub fn set_online(&self, online: bool) {
+        lock(&self.shared.state).offline = !online;
+    }
+
+    /// Whether to receive what this port sends.
+    pub fn set_echo(&self, on: bool) {
+        lock(&self.shared.state).echo = on;
+    }
+
+    /// Whether to receive what other ports of the same node send. Off at first.
+    pub fn set_local_echo(&self, on: bool) {
+        lock(&self.shared.state).local_echo = on;
+    }
+
+    /// Also signals an event of the program, by its handle; 0 for none. It must stay
+    /// open until it is replaced.
+    #[cfg(windows)]
+    pub fn set_program_event(&self, handle: isize) {
+        lock(&self.shared.state).program_event = handle;
     }
 
     /// Whether frames were lost since the last call because the queue was full.
@@ -202,6 +282,7 @@ mod tests {
         protocol: Protocol::Classic,
         queue_size: 2,
         echo: false,
+        node: None,
     };
 
     fn frame(data: u8) -> Frame {
@@ -239,5 +320,28 @@ mod tests {
         assert_eq!(b.send(&fd_frame), Err(Refused::Protocol));
         b.set_bus_off(true);
         assert_eq!(b.send(&frame(1)), Err(Refused::BusOff));
+    }
+
+    #[test]
+    fn nodes_and_the_bus() {
+        let of = |node| PortConfig {
+            node: Some(node),
+            ..CLASSIC
+        };
+        let a = Port::open("nodes", of(1)).unwrap();
+        let same = Port::open("nodes", of(1)).unwrap();
+        let other = Port::open("nodes", of(2)).unwrap();
+        a.send(&frame(1)).unwrap();
+        assert!(same.read().is_none());
+        assert!(!other.read().unwrap().local);
+        same.set_local_echo(true);
+        other.set_online(false);
+        a.send(&frame(2)).unwrap();
+        assert!(same.wait(Duration::ZERO));
+        assert!(same.read().unwrap().local);
+        assert!(!other.wait(Duration::from_millis(1)));
+        assert_eq!(other.send(&frame(3)), Err(Refused::Offline));
+        other.inject(frame(4));
+        assert!(other.read().is_none());
     }
 }

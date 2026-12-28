@@ -54,16 +54,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo +stable test --locked --workspace --all-features
+      - run: cargo +stable test --locked --workspace --all-features --no-fail-fast
       - name: Record the results per backend
         run: |
           mkdir status
           cargo +stable test --locked -p rust-can --test conformance | tee status/virtual.real.log
+          for backend in pcan kvaser vector; do
+            cargo +stable test --locked -p "sim-$backend" | tee "status/$backend.simulated.log"
+          done
+          for backend in slcan serial robotell seeedstudio usbcan_analyzer gvret; do
+            cargo +stable test --locked -p rust-can --test serial "$backend::" \
+              | tee "status/$backend.simulated.log"
+          done
+          for test in gs_usb=usb::gs cantact=usb::gs canalystii=usb::canalyst panda=usb::panda \
+            panda_udp=panda_udp; do
+            cargo +stable test --locked -p rust-can --lib "${test#*=}::" \
+              | tee "status/${test%%=*}.simulated.log"
+          done
+          cargo +stable test --locked -p rust-can --test udp_multicast \
+            | tee status/udp_multicast.real.log
+          cargo +stable test --locked -p rust-can --test remote \
+            | tee status/canexplorer_remote.simulated.log
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-latest'
         with:
           name: status-test
           path: status
+
+  # Log files and UDP multicast, against python-can.
+  logs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: pip install python-can==4.6.1 msgpack
+      - run: tools/check_logs.py check
+      - run: CANBUS_TEST_PYTHON=$(command -v python) cargo test --locked -p rust-can --test udp_multicast python_can
 
   # SocketCAN on the kernel's virtual CAN interfaces, and the real socketcand.
   vcan:
@@ -98,6 +124,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           tools/test-vcan.sh socketcan | tee status/socketcan.simulated.log
           tools/test-vcan.sh socketcand | tee status/socketcand.simulated.log
+          tools/test-vcan.sh cli
       - uses: actions/upload-artifact@v4
         with:
           name: status-vcan

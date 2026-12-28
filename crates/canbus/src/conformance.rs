@@ -17,12 +17,13 @@
 // Every check panics on failure; that is how it reports.
 #![allow(clippy::missing_panics_doc)]
 
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{
     Bus, BusExt as _, Capabilities, DataFrame, Direction, ErrorClass, ErrorFrame, ErrorKind,
-    FdFrame, Filter, Frame, Protocol, id,
+    FdFrame, Filter, Frame, Periodic, Protocol, id,
 };
 
 #[cfg(feature = "tokio")]
@@ -301,6 +302,49 @@ pub fn iterates(h: &impl Harness) {
     );
 }
 
+/// Periodic frames arrive in turn, about once a period, until stopped, and the bus that
+/// sends them doesn't receive them.
+pub fn periodic(h: &impl Harness) {
+    let (a, b) = (h.open(false), h.open(false));
+    let a: Arc<dyn Bus> = a.into();
+    let period = Duration::from_millis(20);
+    let frames = [std_frame(0x101, &[1]), ext_frame(0x102, &[2, 2])];
+    let start = Instant::now();
+    let task = Periodic::start(&a, &frames, period)
+        .spawn()
+        .expect("can't send periodically");
+    for frame in frames.iter().cycle().take(6) {
+        let msg = b
+            .recv(Some(ARRIVAL_TIMEOUT))
+            .expect("recv failed")
+            .expect("a periodic frame did not arrive");
+        assert_eq!(&msg.frame, frame, "periodic frames must arrive in turn");
+    }
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed >= period * 4,
+        "six frames, each {period:?} after the last, took only {elapsed:?}"
+    );
+
+    let updated = [std_frame(0x101, &[3]), ext_frame(0x102, &[4, 4])];
+    task.update(&updated).expect("update failed");
+    drain(&*b, Duration::from_millis(5));
+    let msg = b.recv(Some(ARRIVAL_TIMEOUT)).expect("recv failed");
+    let msg = msg.expect("nothing arrived after an update");
+    assert!(updated.contains(&msg.frame), "{:?} is not new", msg.frame);
+
+    task.stop().expect("stop failed");
+    drain(&*b, Duration::from_millis(10));
+    assert!(
+        b.recv(Some(period * 5)).expect("recv failed").is_none(),
+        "a stopped task still sends"
+    );
+    assert!(
+        a.recv(Some(Duration::ZERO)).expect("recv failed").is_none(),
+        "a bus opened without own messages received its own periodic frames"
+    );
+}
+
 /// Closing a bus succeeds and leaves the others working.
 pub fn close(h: &impl Harness) {
     let (a, b, c) = (h.open(false), h.open(false), h.open(false));
@@ -326,6 +370,7 @@ pub fn run_all(h: &impl Harness) {
     error_frames_are_not_sent(h);
     concurrent_send_and_receive(h);
     iterates(h);
+    periodic(h);
     close(h);
 }
 
@@ -340,7 +385,7 @@ macro_rules! conformance_tests {
 
             $crate::conformance_tests!(@tests $harness;
                 send_and_receive, recv_times_out, recv_polls, filters, own_messages, fd_frames,
-                error_frames_are_not_sent, concurrent_send_and_receive, iterates, close);
+                error_frames_are_not_sent, concurrent_send_and_receive, iterates, periodic, close);
         }
     };
     (@tests $harness:expr; $($check:ident),*) => {

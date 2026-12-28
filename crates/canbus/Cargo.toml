@@ -25,6 +25,42 @@ virtual = []
 socketcan = ["dep:socketcan", "dep:libc"]
 # socketcand servers over TCP (canbus::socketcand)
 socketcand = []
+# PEAK adapters, through the PCAN-Basic library (canbus::pcan)
+pcan = ["ffi"]
+# Kvaser adapters, through CANlib (canbus::kvaser)
+kvaser = ["ffi"]
+# Vector adapters, through the XL Driver Library (canbus::vector). Windows only
+vector = ["ffi"]
+# Adapters that look like a serial port (canbus::serial): Lawicel's text protocol,
+slcan = ["dep:serialport"]
+# python-can's protocol for serial lines,
+serial = ["dep:serialport"]
+# Robotell USB-CAN,
+robotell = ["dep:serialport"]
+# USB-CAN Analyzer modules as python-can drives them,
+seeedstudio = ["dep:serialport"]
+# or as CANExplorer does,
+usbcan_analyzer = ["dep:serialport"]
+# and ESP32RET, Macchina M2 and others that SavvyCAN supports
+gvret = ["dep:serialport"]
+# USB adapters with an open protocol (canbus::usb): candleLight and others that Linux's gs_usb driver knows,
+gs_usb = ["usb"]
+# CANtact,
+cantact = ["usb"]
+# CANalyst-II,
+canalystii = ["usb"]
+# and comma.ai's pandas with CAN FD
+panda = ["usb"]
+# What these four share. Does nothing alone
+usb = ["dep:nusb"]
+# python-can's buses over UDP multicast (canbus::udp_multicast)
+udp_multicast = ["dep:socket2"]
+# Buses that CANExplorer's can-server shares (canbus::remote),
+canexplorer_remote = ["dep:tokio", "tokio?/net", "tokio?/macros", "dep:tokio-tungstenite", "dep:futures-util"]
+# also over TLS. Building this needs a C compiler
+tls = ["tokio-tungstenite?/rustls-tls-native-roots", "dep:rustls"]
+# The CAN stream of comma.ai's white panda over Wi-Fi (canbus::panda_udp)
+panda_udp = []
 # Loading vendor libraries at runtime (canbus::ffi), for writing backends
 ffi = ["dep:libloading", "dep:libc", "dep:windows-sys"]
 # Async access to every backend: Threaded and open_async
@@ -41,6 +77,15 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"], optional = true }
 futures-util = { workspace = true, optional = true }
 libloading = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+socket2 = { workspace = true, optional = true }
+tokio-tungstenite = { workspace = true, optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
+nusb = { workspace = true, optional = true }
+
+[target.'cfg(any(unix, windows))'.dependencies]
+serialport = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true, optional = true }
@@ -54,10 +99,20 @@ socketcan = { workspace = true, optional = true }
 windows-sys = { workspace = true, optional = true }
 
 [dev-dependencies]
-canbus = { package = "rust-can", path = ".", features = ["conformance", "virtual", "tokio", "futures", "socketcand"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+canbus = { package = "rust-can", path = ".", features = [
+    "conformance", "virtual", "tokio", "futures", "socketcand", "slcan", "serial", "robotell",
+    "seeedstudio", "usbcan_analyzer", "gvret", "gs_usb", "cantact", "canalystii", "panda",
+    "udp_multicast", "canexplorer_remote", "panda_udp",
+] }
+futures-util.workspace = true
+proptest.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
+tokio-tungstenite.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# Pseudo-terminals
+serialport.workspace = true
 socketcan.workspace = true
 
 [lints]

@@ -3,9 +3,7 @@
 //! simulator itself.
 #![allow(unsafe_code)]
 
-use std::env;
 use std::ffi::{CString, c_char};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -59,27 +57,7 @@ canbus::vendor_library! {
 
 /// The library cargo built along with this test.
 fn library() -> PathBuf {
-    let name = format!(
-        "{}sim_demo{}",
-        env::consts::DLL_PREFIX,
-        env::consts::DLL_SUFFIX
-    );
-    let test = env::current_exe().unwrap();
-    // In older versions of cargo, everything is in `deps`.
-    let beside = test.with_file_name(&name);
-    if beside.exists() {
-        return beside;
-    }
-    // In newer ones, each build has a directory: `build/sim-demo/HASH/out`. Of several, the newest
-    // is from the current source.
-    let builds = test.ancestors().nth(3).unwrap();
-    fs::read_dir(builds)
-        .unwrap()
-        .map(|build| build.unwrap().path().join("out").join(&name))
-        .filter_map(|path| Some((fs::metadata(&path).ok()?.modified().ok()?, path)))
-        .max()
-        .unwrap_or_else(|| panic!("no {name} in {} or beside the test", builds.display()))
-        .1
+    sim_core::testing::library("sim_demo")
 }
 
 struct DemoBus {

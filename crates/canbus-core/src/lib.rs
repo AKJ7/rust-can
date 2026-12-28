@@ -15,6 +15,7 @@
 //!   [`Channel`] and [`Direction`].
 //! - [`Bus`] sends and receives on one adapter channel; [`Filter`] selects what it
 //!   receives. [`AsyncBus`] is its async counterpart.
+//! - [`Listener`] consumes messages, for example to log them.
 //! - [`BitTiming`] and [`BitTimingFd`] describe bus timing, ported from python-can.
 
 #![no_std]
@@ -32,11 +33,13 @@ pub mod error_frame;
 pub mod filter;
 pub mod frame;
 pub mod id;
+mod linux_error;
+pub mod listener;
 pub mod message;
 
 pub use async_bus::{AsyncBus, BoxFuture, DynAsyncBus};
 pub use bit_timing::{BitTiming, BitTimingError, BitTimingFd, BitrateSegments, Samples, Segments};
-pub use bus::{Bus, BusExt, BusInfo, BusState, Capabilities, Messages};
+pub use bus::{Bus, BusExt, BusInfo, BusState, Capabilities, CyclicTask, Messages};
 pub use error::{Error, ErrorKind, Result};
 pub use error_frame::{ControllerState, ErrorClass, ErrorFrame, ProtocolViolation};
 #[cfg(feature = "std")]
@@ -44,4 +47,5 @@ pub use filter::SoftwareFilters;
 pub use filter::{Filter, matches_any};
 pub use frame::{DataFrame, FdFrame, Frame, FrameError, Protocol, RemoteFrame, XlFrame};
 pub use id::{ExtendedId, Id, IdExt, StandardId};
+pub use listener::{Listener, Source};
 pub use message::{Channel, Direction, Message, Timestamp, TimestampSource};

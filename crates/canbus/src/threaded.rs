@@ -9,8 +9,8 @@ use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 
 use crate::{
-    AsyncBus, Bus, BusConfig, BusInfo, BusState, DynAsyncBus, Error, ErrorKind, Filter, Frame,
-    Message, Result, SoftwareFilters,
+    AsyncBus, Bus, BusConfig, BusInfo, BusState, CyclicTask, DynAsyncBus, Error, ErrorKind, Filter,
+    Frame, Message, Result, SoftwareFilters,
 };
 
 /// How long a blocking call lasts before it looks whether it is still wanted.
@@ -107,7 +107,9 @@ impl Drop for CancelOnDrop {
 }
 
 /// Runs blocking code, passing on its panics.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     match spawn_blocking(f).await {
         Ok(result) => result,
         Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
@@ -168,6 +170,15 @@ impl<B: Bus + 'static> AsyncBus for Threaded<B> {
 
     fn flush_tx(&self) -> Result<()> {
         self.bus.flush_tx()
+    }
+
+    fn send_periodic(
+        &self,
+        frames: &[Frame],
+        period: Duration,
+        duration: Option<Duration>,
+    ) -> Result<Option<Box<dyn CyclicTask>>> {
+        self.bus.send_periodic(frames, period, duration)
     }
 
     async fn close(self) -> Result<()> {

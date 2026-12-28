@@ -1,7 +1,62 @@
 # Changelog
 
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor
-version may break existing code. `rust-can` and `rust-can-core` share their version.
+version may break existing code. All crates share their version.
+
+## 0.3.0 (2026-12-28)
+
+Many more adapters, log files and a command-line program. As before, nothing has been tested
+on a real CAN adapter; the README says what each backend was tested against. Code for 0.2.0
+should work unchanged.
+
+- **Vendors' adapters:** three backends, each a cargo feature. They load the vendor's
+  library when a bus opens. They have only been tested against simulated libraries, not on
+  adapters or with the vendors' drivers.
+  - `pcan`: PEAK, through PCAN-Basic.
+  - `kvaser`: Kvaser, through CANlib.
+  - `vector`: Vector, through the XL Driver Library. Windows only.
+- **Serial adapters:** six backends for adapters that look like a serial port, also over
+  TCP (`socket://HOST:PORT`). They have only been tested against simulated adapters.
+  - `slcan`: Lawicel's text protocol, as `CANable` and many others speak it, with CAN FD.
+  - `serial`: python-can's protocol for serial lines.
+  - `robotell`: Robotell USB-CAN.
+  - `seeedstudio`, `usbcan_analyzer`: "USB-CAN Analyzer" modules, as python-can and
+    CANExplorer drive them.
+  - `gvret`: ESP32RET, Macchina M2 and others that SavvyCAN supports.
+- **USB adapters with an open protocol:** four backends in pure Rust, without libusb or a
+  vendor's library. They have only been tested against simulated adapters, and the part that
+  talks to USB itself not at all yet.
+  - `gs_usb`: candleLight and others that Linux's `gs_usb` driver knows, with CAN FD.
+  - `cantact`: CANtact and CANtact Pro.
+  - `canalystii`: CANalyst-II.
+  - `panda`: comma.ai's red panda, and the one in the comma three, 3X and four.
+- **Buses over the network:**
+  - `udp_multicast`: shared with python-can programs over UDP multicast. Not tested on
+    macOS.
+  - `canexplorer_remote`: buses that CANExplorer's `can-server` shares, also over TLS
+    (`tls` feature).
+  - `panda_udp`: what a white panda receives, over Wi-Fi.
+- **Detection:** `canbus::detect::detect` lists the channels of every backend, and says for
+  each what came of it: found, nothing, not available and why, failed, or too slow.
+  `check` tells which backends can work. Vendors' libraries can be asked in a process of
+  their own, so that a crash does no harm. Other crates add theirs with
+  `register_detector`.
+- **Notifier:** `Notifier` receives from several buses and passes every message to
+  `Listener`s, such as `BufferedReader`, `Redirect` (a gateway) and closures. A slow
+  listener doesn't hold up the others. `AsyncNotifier` does the same for async buses.
+- **Periodic sending:** `Periodic` sends frames at a fixed period, from one thread per bus,
+  or by the kernel with SocketCAN. Tasks can change their frames while they run.
+- **Log files:** the new crate `rust-can-io` reads and writes BLF, ASC, candump, TRC
+  and CSV files, compressed or not, converts between them, and prints messages as python-can
+  does. `RotatingWriter` starts a new file by size or time, and `Pacer` replays messages at
+  the times they were recorded.
+- **Command-line tools:** the new crate `rust-can-cli` has the program `can`, which records,
+  replays, shows, sends, converts and bridges, with python-can's options. `can detect` lists
+  the channels there are, and `can check` the interfaces that work.
+- `ErrorFrame::from_linux` and `to_linux` convert the Linux kernel's error messages.
+- `BusInfo::device` names the adapter, with its serial number or device ID.
+
+Requires Rust 1.85, and a C compiler for the `tls` feature and `rust-can-cli`.
 
 ## 0.2.0 (2026-12-28)
 

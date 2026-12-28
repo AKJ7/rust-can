@@ -108,6 +108,7 @@ pub unsafe extern "system" fn demo_open(channel: *const c_char, flags: u32) -> i
         },
         queue_size: DEMO_QUEUE_SIZE,
         echo: flags & DEMO_OPEN_ECHO != 0,
+        node: None,
     };
     let Ok(port) = Port::open(channel, config) else {
         return DEMO_PARAMETER;
@@ -138,7 +139,7 @@ pub unsafe extern "system" fn demo_write(handle: i32, frame: *const DemoFrame) -
     };
     with(handle, |port| match port.send(&frame) {
         Ok(()) => DEMO_OK,
-        Err(Refused::Protocol) => DEMO_PARAMETER,
+        Err(Refused::Protocol | Refused::Offline) => DEMO_PARAMETER,
         Err(Refused::BusOff) => DEMO_BUS_OFF,
     })
 }

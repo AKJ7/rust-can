@@ -3,8 +3,10 @@
 //!
 //! This crate is at an early stage: it has the frame types, bit timing, the [`Bus`]
 //! trait and opening buses by name ([`open`], [`open_default`]). The backends so far are
-//! the virtual bus, Linux's `SocketCAN` and socketcand. Other crates can add theirs with
-//! [`register`].
+//! the virtual bus, Linux's `SocketCAN`, socketcand, the adapters of PEAK, Kvaser and
+//! Vector, adapters that look like a serial port, USB adapters with an open protocol, and
+//! buses over the network. Other crates can add theirs with [`register`], and
+//! [`detect`](detect::detect) finds out which channels there are.
 //!
 //! ```
 //! use canbus::{DataFrame, FdFrame, Frame, id};
@@ -17,11 +19,25 @@
 //! # Ok::<(), canbus::FrameError>(())
 //! ```
 //!
+//! # Beyond single messages
+//!
+//! - [`Notifier`] receives from buses and passes every message to several [`Listener`]s.
+//! - [`Periodic`] sends frames at a fixed period.
+//! - The crate `rust-can-io` reads and writes log files. Its writers are listeners.
+//!
 //! # Features
 //!
 //! - `virtual` (default): the `virtual_bus` module, a bus inside this process.
 //! - `socketcan` (default): the `socketcan` module. Does nothing except on Linux.
 //! - `socketcand`: the `socketcand` module, a client for socketcand servers.
+//! - `pcan`, `kvaser`, `vector`: the modules of the same names, for those vendors'
+//!   adapters. Their libraries are loaded when a bus opens, not needed to build.
+//! - `slcan`, `serial`, `robotell`, `seeedstudio`, `usbcan_analyzer`, `gvret`: the
+//!   `serial` module, for adapters that look like a serial port.
+//! - `gs_usb`, `cantact`, `canalystii`, `panda`: the `usb` module, for USB adapters with an
+//!   open protocol. (`usb` alone does nothing.)
+//! - `udp_multicast`, `canexplorer_remote`, `panda_udp`: the modules `udp_multicast`,
+//!   `remote` and `panda_udp`, for buses over the network. `tls` adds `wss://` to `remote`.
 //! - `tokio`: `open_async` and `Threaded`, which make every backend an [`AsyncBus`].
 //! - `futures`: `AsyncBusExt`, with `Stream` and `Sink` adapters.
 //! - `ffi`: the `ffi` module and `vendor_library!`, for writing backends that load a
@@ -31,20 +47,40 @@
 
 pub use canbus_core::*;
 
+#[allow(dead_code)] // only for some backends
+mod clock;
 pub mod config;
-#[cfg(any(
-    feature = "socketcand",
-    all(feature = "socketcan", target_os = "linux")
-))]
-mod error_class;
+pub mod detect;
 #[cfg(all(feature = "ffi", any(unix, windows)))]
 pub mod ffi;
+#[cfg(all(feature = "kvaser", any(unix, windows)))]
+pub mod kvaser;
+mod notifier;
+#[cfg(feature = "panda_udp")]
+pub mod panda_udp;
+#[cfg(all(feature = "pcan", any(unix, windows)))]
+pub mod pcan;
+mod periodic;
 #[cfg(any(
     all(feature = "ffi", unix),
     all(feature = "socketcan", target_os = "linux")
 ))]
 mod poll;
 mod registry;
+#[cfg(feature = "canexplorer_remote")]
+pub mod remote;
+#[cfg(all(
+    any(
+        feature = "gvret",
+        feature = "robotell",
+        feature = "seeedstudio",
+        feature = "serial",
+        feature = "slcan",
+        feature = "usbcan_analyzer"
+    ),
+    any(unix, windows)
+))]
+pub mod serial;
 #[cfg(all(feature = "socketcan", target_os = "linux"))]
 pub mod socketcan;
 #[cfg(feature = "socketcand")]
@@ -53,10 +89,30 @@ pub mod socketcand;
 mod stream;
 #[cfg(feature = "tokio")]
 mod threaded;
+#[cfg(feature = "udp_multicast")]
+pub mod udp_multicast;
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+pub mod usb;
+#[cfg(all(feature = "vector", any(unix, windows)))]
+pub mod vector;
+#[cfg(all(
+    any(feature = "kvaser", feature = "pcan", feature = "vector"),
+    any(unix, windows)
+))]
+mod vendor;
 #[cfg(feature = "virtual")]
 pub mod virtual_bus;
+#[allow(dead_code)] // no backend needs all of it
+mod wire;
 
 pub use config::{BusConfig, ConfigLoader, FdConfig, Options, Timing, Value};
+#[cfg(feature = "tokio")]
+pub use notifier::{AsyncNotifier, RunningAsyncNotifier};
+pub use notifier::{BufferedReader, Notifier, Redirect, RunningNotifier};
+pub use periodic::{Periodic, PeriodicStats, PeriodicTask};
 pub use registry::{interfaces, open, open_context, open_default, register};
 #[cfg(feature = "futures")]
 pub use stream::{AsyncBusExt, BoxSink};

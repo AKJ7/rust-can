@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use crate::detect::{DetectOptions, Detected};
 use crate::{
     Bus, BusConfig, BusInfo, BusState, Capabilities, Channel, ControllerState, Direction, Error,
     ErrorClass, ErrorFrame, ErrorKind, Filter, Frame, Id, Message, Options, Protocol,
@@ -68,6 +69,15 @@ impl VirtualConfig {
             simulate_timing: false,
         }
     }
+}
+
+/// The channels that this program has open.
+#[allow(clippy::unnecessary_wraps)] // as every backend's
+pub(crate) fn detect(_: &DetectOptions) -> Result<Vec<Detected>> {
+    let channels = VirtualBus::channels().into_iter();
+    let detected = channels
+        .map(|name| Detected::new(BusConfig::virtual_(name), "virtual bus of this program"));
+    Ok(detected.collect())
 }
 
 impl TryFrom<&BusConfig> for VirtualConfig {

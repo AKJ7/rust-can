@@ -6,7 +6,7 @@ Controller Area Network for Rust: one API over every CAN adapter, in the spirit 
 
 ```toml
 [dependencies]
-rust-can = { git = "https://github.com/AKJ7/rust-can", tag = "v0.2.0" }
+rust-can = { git = "https://github.com/AKJ7/rust-can", tag = "v0.3.0" }
 ```
 
 ```rust
@@ -23,7 +23,61 @@ In code, the crate is called `canbus`.
 
 - **`rust-can`** opens buses by name, from code, a string, or python-can's configuration
   files. With the `tokio` feature, every bus is also async.
+- **`rust-can-io`** reads and writes log files: BLF, ASC, candump, TRC and CSV.
+- **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
+
+## Recording and sending
+
+A `Notifier` passes what it receives to any number of listeners, and `Periodic` sends at a
+fixed period:
+
+```rust
+let bus: Arc<dyn Bus> = canbus::open("socketcan:can0".parse()?)?.into();
+
+let notifier = Notifier::new([bus.clone()])
+    .with(canbus_io::create("drive.asc")?)
+    .with(|msg: &Message| println!("{}", canbus_io::display(msg)))
+    .start()?;
+let heartbeat = Periodic::start(&bus, &[frame], Duration::from_millis(100)).spawn()?;
+// …
+heartbeat.stop()?;
+notifier.stop()?;
+```
+
+## Command line
+
+```sh
+cargo install --git https://github.com/AKJ7/rust-can rust-can-cli
+
+can detect                                         # which channels are there?
+can logger -i socketcan -c can0 -f drive.blf       # record until Ctrl+C
+can player -i socketcan -c can0 drive.blf          # replay with the recorded times
+can viewer -i slcan -c /dev/ttyACM0 -b 500k        # a live table
+can logconvert drive.blf drive.asc
+```
+
+[Its README](crates/canbus-cli/README.md) has the rest.
+
+## Finding adapters
+
+```rust
+use canbus::detect::{DetectOptions, detect};
+
+for channel in detect(&DetectOptions::default()).channels() {
+    println!("{} {}: {}", channel.config.interface, channel.config.channel, channel.description);
+}
+```
+
+The report also says why a backend found nothing, such as a missing driver.
+
+## Speed
+
+Reading a BLF file of 1000 MB with 88 million messages takes 4.2 s, which is 21 million
+messages per second. python-can 4.6.1 reads about 1 million per second,
+measured on the first 2 million of them.
+Measured by `tools/bench_blf.py` on a computer with 8 threads, of which python-can uses one
+and `rust-can-io` two.
 
 ## Backends
 
@@ -36,6 +90,22 @@ are on by default.
 | `virtual` | Every system | stable | itself |
 | `socketcan` | Linux | simulated | the kernel's `vcan` interfaces |
 | `socketcand` | Every system | simulated | socketcand 0.6.1 on `vcan` |
+| `pcan` | Windows, Linux, macOS | simulated | a simulated PCAN-Basic |
+| `kvaser` | Windows, Linux | simulated | a simulated CANlib |
+| `vector` | Windows | simulated | a simulated XL Driver Library |
+| `slcan` | Every system | simulated | a simulated adapter |
+| `serial` | Every system | simulated | a simulated adapter |
+| `robotell` | Every system | simulated | a simulated adapter |
+| `seeedstudio` | Every system | simulated | a simulated adapter |
+| `usbcan_analyzer` | Every system | simulated | a simulated adapter |
+| `gvret` | Every system | simulated | a simulated adapter |
+| `gs_usb` | Windows, Linux, macOS | simulated | a simulated adapter |
+| `cantact` | Windows, Linux, macOS | simulated | a simulated adapter |
+| `canalystii` | Windows, Linux, macOS | simulated | a simulated adapter |
+| `panda` | Windows, Linux, macOS | simulated | a simulated panda |
+| `udp_multicast` | Every system | stable | itself, but not on macOS |
+| `canexplorer_remote` | Every system | simulated | a simulated server |
+| `panda_udp` | Every system | simulated | a simulated panda, receiving only |
 <!-- backend status: end -->
 
 - **stable:** passes the conformance suite on the real thing.
@@ -43,9 +113,10 @@ are on by default.
 - **experimental:** neither.
 
 Another crate can add a backend with `canbus::register`. The `ffi` feature helps with
-those that need a vendor's library: it is loaded when a bus opens, so nothing has to be
-installed to build. [tests/sim-demo](tests/sim-demo) is a complete example, with a
-simulated library to test against.
+those that need a vendor's library, as `pcan`, `kvaser` and `vector` do: it is loaded when
+a bus opens, so nothing has to be installed to build. To use one of those three, install
+the vendor's driver. [tests/sim-demo](tests/sim-demo) is a complete example of a backend,
+with a simulated library to test against.
 
 ## Testing
 
@@ -53,7 +124,12 @@ simulated library to test against.
 cargo test --workspace --all-features
 tools/test-vcan.sh        # SocketCAN and socketcand; Linux with the vcan module
 tools/check-features.sh   # every feature builds alone
+tools/check_logs.py check # log files, against python-can (pip install python-can)
 ```
+
+Some tests need another program, and are skipped without it. `CANBUS_TEST_PYTHON` names a
+Python with python-can and msgpack, for `udp_multicast`. `CANBUS_TEST_CAN_SERVER` names one
+that can import CANExplorer's `can_server`, for `canexplorer_remote`.
 
 With two or more adapters on one cable, `CANBUS_TEST_RIG` checks that each hears the
 others:

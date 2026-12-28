@@ -1,0 +1,181 @@
+//! Writes the same objects as python-can, which Vector's programs read.
+
+use std::io::Write as _;
+
+use canbus_core::{Direction, Frame, Message, Timestamp, TimestampSource};
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
+
+use super::{
+    BASE_HEADER_SIZE, CAN_ERROR_EXT, CAN_FD_MESSAGE, CAN_MESSAGE, EARLIEST, FD_BRS, FD_EDL, FD_ESI,
+    FILE_HEADER_SIZE, FLAG_REMOTE, FLAG_TX, Header, ID_EXTENDED, LOG_CONTAINER, NOT_COMPRESSED,
+    OBJECT_HEADER_SIZE, OBJECT_SIGNATURE, TIME_NANOS, ZLIB,
+};
+use crate::WriteOptions;
+use crate::text::raw_id;
+
+/// How much goes into a container, before compression.
+const CONTAINER: usize = 128 * 1024;
+
+/// Turns messages into the bytes of a file.
+pub(crate) struct Writer {
+    options: WriteOptions,
+    header: Header,
+    /// Whether the header was put out already.
+    started: bool,
+    /// Objects that are in no container yet.
+    pending: Vec<u8>,
+}
+
+impl Writer {
+    pub(crate) fn new(options: WriteOptions) -> Self {
+        Self {
+            options,
+            header: Header {
+                file_size: FILE_HEADER_SIZE.into(),
+                uncompressed_size: FILE_HEADER_SIZE.into(),
+                ..Header::default()
+            },
+            started: false,
+            pending: Vec::new(),
+        }
+    }
+
+    /// Adds a message, and to `out` what is ready to be written.
+    pub(crate) fn message(&mut self, out: &mut Vec<u8>, msg: &Message) -> Result<(), &'static str> {
+        let channel = self.options.number(msg.channel.as_ref());
+        let channel = u16::try_from(channel).unwrap_or(u16::MAX).to_le_bytes();
+        let (id, extended) = raw_id(&msg.frame);
+        let id = (id | if extended { ID_EXTENDED } else { 0 }).to_le_bytes();
+        let mut flags = match msg.direction {
+            Direction::Rx => 0,
+            Direction::Tx => FLAG_TX,
+        };
+        // Large enough for each of them.
+        let mut body = [0; 84];
+        body[..2].copy_from_slice(&channel);
+        let (kind, size) = match &msg.frame {
+            Frame::Data(_) | Frame::Remote(_) => {
+                if matches!(msg.frame, Frame::Remote(_)) {
+                    flags |= FLAG_REMOTE;
+                }
+                body[2] = flags;
+                body[3] = msg.frame.dlc().unwrap_or_default();
+                body[4..8].copy_from_slice(&id);
+                let data = msg.frame.data();
+                body[8..8 + data.len()].copy_from_slice(data);
+                (CAN_MESSAGE, 16)
+            }
+            Frame::Fd(f) => {
+                body[2] = flags;
+                body[3] = f.dlc();
+                body[4..8].copy_from_slice(&id);
+                body[13] =
+                    FD_EDL | if f.brs() { FD_BRS } else { 0 } | if f.esi() { FD_ESI } else { 0 };
+                body[14] = u8::try_from(f.len()).unwrap_or(64);
+                body[20..20 + f.len()].copy_from_slice(f.data());
+                (CAN_FD_MESSAGE, 84)
+            }
+            Frame::Error(_) => (CAN_ERROR_EXT, 32),
+            _ => return Err("BLF files here can't hold this kind of frame"),
+        };
+        let time = self.relative_time(msg.timestamp);
+        self.pending.extend(OBJECT_SIGNATURE);
+        self.put_u16(OBJECT_HEADER_SIZE);
+        self.put_u16(1); // the header's version
+        self.put_u32(OBJECT_HEADER_SIZE + size);
+        self.pending.extend(kind.to_le_bytes());
+        self.pending.extend(TIME_NANOS.to_le_bytes());
+        self.pending.extend([0; 4]);
+        self.pending.extend(time.to_le_bytes());
+        self.pending.extend(&body[..size]);
+        self.header.objects = self.header.objects.saturating_add(1);
+        while self.pending.len() >= CONTAINER {
+            self.container(out);
+        }
+        Ok(())
+    }
+
+    /// Nanoseconds since the start, which the first message sets.
+    fn relative_time(&mut self, time: Timestamp) -> u64 {
+        let nanos = time.as_nanos();
+        let start = *self.header.start.get_or_insert_with(|| {
+            // The header has whole milliseconds, and no early dates.
+            let start = nanos - nanos % 1_000_000;
+            let start = if start < EARLIEST { 0 } else { start };
+            Timestamp::from_nanos(start, TimestampSource::Unknown)
+        });
+        if self.header.end.is_none_or(|end| end.as_nanos() < nanos) {
+            self.header.end = Some(time);
+        }
+        nanos.saturating_sub(start.as_nanos())
+    }
+
+    fn put_u16(&mut self, n: usize) {
+        let n = u16::try_from(n).unwrap_or(u16::MAX);
+        self.pending.extend(n.to_le_bytes());
+    }
+
+    fn put_u32(&mut self, n: usize) {
+        let n = u32::try_from(n).unwrap_or(u32::MAX);
+        self.pending.extend(n.to_le_bytes());
+    }
+
+    /// Puts out a container with the first of the pending bytes.
+    fn container(&mut self, out: &mut Vec<u8>) {
+        self.start(out);
+        let level = self.options.level();
+        let contents = &self.pending[..self.pending.len().min(CONTAINER)];
+        let size = contents.len();
+        let at = out.len();
+        out.extend([0; BASE_HEADER_SIZE + 16]);
+        let method = if level == Compression::none() {
+            out.extend(contents);
+            NOT_COMPRESSED
+        } else {
+            let mut encoder = ZlibEncoder::new(&mut *out, level);
+            // Writing to memory doesn't fail.
+            let _ = encoder.write_all(contents);
+            let _ = encoder.finish();
+            ZLIB
+        };
+        let total = out.len() - at;
+        let small = |n: usize| u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes();
+        let header = &mut out[at..];
+        header[..4].copy_from_slice(OBJECT_SIGNATURE);
+        header[4] = 16; // the header's size
+        header[6] = 1; // and version
+        header[8..12].copy_from_slice(&small(total));
+        header[12..16].copy_from_slice(&LOG_CONTAINER.to_le_bytes());
+        header[16..18].copy_from_slice(&method.to_le_bytes());
+        header[24..28].copy_from_slice(&small(size));
+        // Not up to a multiple of 4, but this is what readers expect.
+        out.resize(out.len() + total % 4, 0);
+        self.pending.drain(..size);
+        self.header.uncompressed_size += (BASE_HEADER_SIZE + 16 + size) as u64;
+        self.header.file_size += (out.len() - at) as u64;
+    }
+
+    /// Puts out the header, if that was not done. It has the start time already, so that a
+    /// file whose writer crashes can be read.
+    fn start(&mut self, out: &mut Vec<u8>) {
+        if !std::mem::replace(&mut self.started, true) {
+            out.extend(self.header.encode());
+        }
+    }
+
+    /// Adds the end of the file to `out`, and returns what to replace its header with.
+    pub(crate) fn finish(&mut self, out: &mut Vec<u8>) -> [u8; FILE_HEADER_SIZE as usize] {
+        if self.pending.is_empty() {
+            self.start(out);
+        } else {
+            self.container(out);
+        }
+        self.header.encode()
+    }
+
+    /// How many bytes wait to be put out.
+    pub(crate) fn pending(&self) -> usize {
+        self.pending.len()
+    }
+}

@@ -3,7 +3,7 @@
 # their own. Needs the vcan kernel module (sudo modprobe vcan), but not root, unless the
 # system forbids unprivileged user namespaces; then run it as root.
 #
-# Usage: tools/test-vcan.sh [socketcan|socketcand] [test arguments]
+# Usage: tools/test-vcan.sh [socketcan|socketcand|cli] [test arguments]
 #
 # The real socketcand is tested too, if it is in PATH or CANBUS_TEST_SOCKETCAND names it.
 set -eu
@@ -11,13 +11,20 @@ cd "$(dirname "$0")/.."
 
 # Built outside, where there is a network.
 cargo test -p rust-can --no-run
+cargo test -p rust-can-cli --test vcan --no-run
 
+library="-p rust-can --test socketcan --test socketcand"
+cli="-p rust-can-cli --test vcan"
 case "${1:-}" in
     socketcan | socketcand)
-        targets="--test $1"
+        library="-p rust-can --test $1"
+        cli=
         shift
         ;;
-    *) targets="--test socketcan --test socketcand" ;;
+    cli)
+        library=
+        shift
+        ;;
 esac
 
 socketcand=${CANBUS_TEST_SOCKETCAND:-$(command -v socketcand || true)}
@@ -31,8 +38,11 @@ if [ "$(id -u)" = 0 ]; then
 else
     unshare="unshare --net --map-root-user"
 fi
-# shellcheck disable=SC2086 # several words each
+export library cli
 exec $unshare sh -euc '
     ip link set lo up
-    exec cargo test --offline -p rust-can "$@"
-' sh $targets "$@"
+    # shellcheck disable=SC2086 # several words each
+    if [ -n "$library" ]; then cargo test --offline $library "$@"; fi
+    # shellcheck disable=SC2086
+    if [ -n "$cli" ]; then cargo test --offline $cli "$@"; fi
+' sh "$@"

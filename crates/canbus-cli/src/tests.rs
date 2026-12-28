@@ -1,0 +1,397 @@
+//! The commands on the virtual bus, which only exists inside one process.
+
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use canbus::{Bus, BusConfig, ErrorKind, Frame, Message, Result, Timestamp, TimestampSource};
+use clap::Parser as _;
+
+use crate::output::Env;
+use crate::{Cli, run};
+
+#[derive(Clone, Default)]
+struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Buffer {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Buffer {
+    fn lines(&self) -> Vec<String> {
+        let bytes = self.0.lock().unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        text.lines().map(str::to_owned).collect()
+    }
+}
+
+fn parse(line: &str) -> Cli {
+    Cli::try_parse_from(line.split_whitespace()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn can(line: &str) -> Result<()> {
+    run(parse(line), &Env::new(io::sink()))
+}
+
+/// A command that runs until it is told to stop.
+struct Running {
+    env: Env,
+    out: Buffer,
+    thread: thread::JoinHandle<Result<()>>,
+}
+
+impl Running {
+    fn new(line: &str) -> Self {
+        let out = Buffer::default();
+        let env = Env::new(out.clone());
+        let (cli, inside) = (parse(line), env.clone());
+        Self {
+            env,
+            out,
+            thread: thread::spawn(move || run(cli, &inside)),
+        }
+    }
+
+    fn end(self) -> Result<Vec<String>> {
+        self.env.stop.set();
+        self.thread.join().unwrap()?;
+        Ok(self.out.lines())
+    }
+}
+
+fn open(channel: &str) -> Box<dyn Bus> {
+    canbus::open(BusConfig::virtual_(channel)).unwrap()
+}
+
+fn wait_until(what: &str, condition: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(Instant::now() < end, "waited for {what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Sends until something is there, as the other side opens its bus some time.
+fn send_until(bus: &dyn Bus, frame: &str, condition: impl Fn() -> bool) {
+    let frame = canbus_io::parse_frame(frame).unwrap();
+    wait_until("a reaction", || {
+        bus.send(&frame, None).unwrap();
+        condition()
+    });
+}
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("canbus-cli-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    /// Without spaces, as [`parse`] splits there.
+    fn file(&self, name: &str) -> String {
+        self.0.join(name).to_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write_log(path: &str, messages: &[(u64, &str)]) {
+    let mut log = canbus_io::create(path).unwrap();
+    for (ms, frame) in messages {
+        let time = Timestamp::from_nanos(
+            (1_700_000_000_000 + ms) * 1_000_000,
+            TimestampSource::Unknown,
+        );
+        let frame = canbus_io::parse_frame(frame).unwrap();
+        log.write(&Message::new(frame, time)).unwrap();
+    }
+    log.finish().unwrap();
+}
+
+fn frames(path: &str) -> Vec<Frame> {
+    let messages = canbus_io::read(path).unwrap();
+    messages.map(|m| m.unwrap().frame).collect()
+}
+
+fn parsed(frames: &[&str]) -> Vec<Frame> {
+    let parse = |f: &&str| canbus_io::parse_frame(f).unwrap();
+    frames.iter().map(parse).collect()
+}
+
+#[test]
+fn the_arguments_are_consistent() {
+    use clap::CommandFactory as _;
+    Cli::command().debug_assert();
+}
+
+#[test]
+fn sending() {
+    let bus = open("cli-send");
+    can("can send -i virtual -c cli-send 123#DE.AD 12345678#R 7FF#").unwrap();
+    for frame in parsed(&["123#DEAD", "12345678#R", "7FF#"]) {
+        assert_eq!(
+            bus.recv(Some(Duration::ZERO)).unwrap().unwrap().frame,
+            frame
+        );
+    }
+    let err = can("can send -i virtual -c cli-send 123##1AABB").unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput);
+
+    let fd = "virtual -c cli-send-fd --fd";
+    let bus = canbus::open("virtual:cli-send-fd@500k/2M".parse().unwrap()).unwrap();
+    can(&format!("can send 123##1AABB -i {fd}")).unwrap();
+    let got = bus.recv(Some(Duration::ZERO)).unwrap().unwrap().frame;
+    assert_eq!(got, parsed(&["123##1AABB"])[0]);
+}
+
+#[test]
+fn recording_to_a_file() {
+    let dir = Dir::new("record");
+    for extension in ["blf", "asc.gz"] {
+        let path = dir.file(&format!("out.{extension}"));
+        let channel = format!("cli-record-{extension}");
+        let bus = open(&channel);
+        // Only what the filter lets through, and no more than asked for.
+        let logger = Running::new(&format!(
+            "can logger -i virtual -c {channel} -f {path} --filter 100:7FC 200:7FF -n 3"
+        ));
+        let frame = canbus_io::parse_frame("300#").unwrap();
+        bus.send(&frame, None).unwrap();
+        send_until(&*bus, "101#AA", || logger.thread.is_finished());
+        logger.end().unwrap();
+        assert_eq!(frames(&path), parsed(&["101#AA"; 3]));
+    }
+}
+
+#[test]
+fn recording_until_the_end() {
+    let dir = Dir::new("until");
+    let path = dir.file("out.log");
+    let bus = open("cli-until");
+    let line = format!("can logger -i virtual -c cli-until -f {path}");
+    // Both ways to end: from outside, and by time.
+    let logger = Running::new(&line);
+    wait_until("the file", || std::fs::exists(&path).unwrap());
+    thread::sleep(Duration::from_millis(200));
+    bus.send(&parsed(&["1#"])[0], None).unwrap();
+    thread::sleep(Duration::from_millis(200));
+    logger.end().unwrap();
+    assert_eq!(frames(&path), parsed(&["001#"]));
+
+    let start = Instant::now();
+    can(&format!("{line} --duration 0.2")).unwrap();
+    assert!(start.elapsed() >= Duration::from_millis(200));
+    assert_eq!(frames(&path), []);
+}
+
+#[test]
+fn recording_to_several_files() {
+    let dir = Dir::new("several");
+    let bus = open("cli-several");
+    let path = dir.file("out.log");
+    let logger = Running::new(&format!(
+        "can logger -i virtual -c cli-several -f {path} --file-size 400 -n 100"
+    ));
+    send_until(&*bus, "101#AA", || logger.thread.is_finished());
+    logger.end().unwrap();
+    let files: Vec<PathBuf> = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .collect();
+    assert!(files.len() > 5, "{files:?}");
+    let count = |f: &PathBuf| canbus_io::read(f).unwrap().count();
+    assert_eq!(files.iter().map(count).sum::<usize>(), 100);
+}
+
+#[test]
+fn printing() {
+    let bus = open("cli-print");
+    let logger = Running::new("can logger -i virtual -c cli-print");
+    send_until(&*bus, "101#AB", || !logger.out.lines().is_empty());
+    let lines = logger.end().unwrap();
+    assert!(lines[0].contains("ID:      101    S Rx"), "{}", lines[0]);
+    assert!(lines[0].contains("DL:  1    ab"), "{}", lines[0]);
+}
+
+#[test]
+fn a_reader_that_went_away_ends_printing() {
+    struct Gone;
+    impl Write for Gone {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let bus = open("cli-gone");
+    let env = Env::new(Gone);
+    let inside = env.clone();
+    let logger = thread::spawn(move || run(parse("can logger -i virtual -c cli-gone"), &inside));
+    send_until(&*bus, "101#AB", || logger.is_finished());
+    logger.join().unwrap().unwrap();
+    assert!(matches!(env.printed(), crate::Printed::Unwanted));
+}
+
+#[test]
+fn playing() {
+    let dir = Dir::new("play");
+    let path = dir.file("in.asc");
+    let log = [
+        (0, "100#01"),
+        (60, "101#R2"),
+        (60, "102#"),
+        (90_000, "103#03"),
+    ];
+    write_log(&path, &log);
+    let all: Vec<&str> = log.iter().map(|(_, frame)| *frame).collect();
+    let received = |bus: &dyn Bus| -> (Vec<Frame>, Vec<Timestamp>) {
+        let messages = std::iter::from_fn(|| bus.recv(Some(Duration::ZERO)).unwrap());
+        messages.map(|m| (m.frame, m.timestamp)).unzip()
+    };
+
+    let bus = open("cli-play");
+    let line = format!("can player -i virtual -c cli-play {path}");
+    can(&format!("{line} --skip 0.12")).unwrap();
+    let (got, times) = received(&*bus);
+    assert_eq!(got, parsed(&all));
+    // From the first frame, as a frame that is late doesn't delay those after it. A busy
+    // computer can be late by a lot, but not by the 90 seconds that are skipped.
+    let after = |i: usize| times[i].duration_since(times[0]).unwrap().as_millis();
+    for (i, want) in [(1, 60), (2, 60), (3, 180)] {
+        assert!(
+            (want - 10..want + 2000).contains(&after(i)),
+            "{i}: {}",
+            after(i)
+        );
+    }
+
+    // Faster, and more than once.
+    let start = Instant::now();
+    can(&format!("{line} --speed 1000 --loop=3")).unwrap();
+    assert!(start.elapsed() >= Duration::from_millis(250));
+    assert_eq!(received(&*bus).0.len(), 12);
+
+    let env = Env::new(io::sink());
+    let buffer = Buffer::default();
+    let shown = Env::new(buffer.clone());
+    run(parse(&format!("{line} --ignore-timestamps -v")), &shown).unwrap();
+    assert_eq!(received(&*bus).0, parsed(&all));
+    assert_eq!(buffer.lines().len(), 4);
+
+    // It can be stopped in the middle of a pause.
+    let inside = env.clone();
+    let player = thread::spawn(move || run(parse(&line), &inside));
+    wait_until("the start", || {
+        received(&*bus).0.contains(&parsed(&["102#"])[0])
+    });
+    env.stop.set();
+    player.join().unwrap().unwrap();
+}
+
+#[test]
+fn playing_what_the_bus_can_not_send() {
+    let dir = Dir::new("refused");
+    let path = dir.file("in.blf");
+    write_log(&path, &[(0, "100##1AA"), (1, "101#")]);
+    let bus = open("cli-refused");
+    let err = can(&format!("can player -i virtual -c cli-refused {path}")).unwrap_err();
+    assert!(err.message().contains("1 message could not"), "{err}");
+    let got = bus.recv(Some(Duration::ZERO)).unwrap().unwrap().frame;
+    assert_eq!(got, parsed(&["101#"])[0]);
+
+    let err = can("can player -i virtual -c x missing.blf").unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Operation);
+}
+
+#[test]
+fn bridging() {
+    let (left, right) = (open("cli-left"), open("cli-right"));
+    let bridge = Running::new(
+        "can bridge -i virtual -c cli-left --filter 100:700 --to -i virtual -c cli-right",
+    );
+    let receives = |bus: &dyn Bus, frame: &str| {
+        let got = bus.recv(Some(Duration::from_millis(20))).unwrap();
+        got.is_some_and(|m| m.frame == parsed(&[frame])[0])
+    };
+    left.send(&parsed(&["200#"])[0], None).unwrap();
+    send_until(&*left, "101#AA", || receives(&*right, "101#AA"));
+    send_until(&*right, "202#BB", || receives(&*left, "202#BB"));
+    bridge.end().unwrap();
+    while let Some(msg) = right.recv(Some(Duration::ZERO)).unwrap() {
+        assert_eq!(msg.frame, parsed(&["101#AA"])[0]);
+    }
+
+    let err = can("can bridge -i virtual --to --nonsense").unwrap_err();
+    assert!(err.message().contains("--nonsense"), "{err}");
+}
+
+#[test]
+fn describing_a_bus() {
+    #[derive(clap::Parser)]
+    struct Only {
+        #[command(flatten)]
+        bus: crate::bus_args::BusArgs,
+    }
+    let config = |line: &str| {
+        let words = std::iter::once("can").chain(line.split_whitespace());
+        Only::try_parse_from(words).map(|only| only.bus.config().unwrap())
+    };
+    let bus = config(
+        "-i vector -c 1 -b 500k --data_bitrate 2M --app-name CANoe --receive-own-messages \
+         -o serial=1234 --bus-kwargs rx-queue-size=64 name=x",
+    )
+    .unwrap();
+    assert_eq!((&*bus.interface, &*bus.channel), ("vector", "1"));
+    assert_eq!(bus.nominal_bitrate(), Some(500_000));
+    assert_eq!(bus.data_bitrate(), Some(2_000_000));
+    assert!(bus.receive_own_messages);
+    let extra: Vec<(&str, String)> = bus
+        .extra
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.to_string()))
+        .collect();
+    let expected = [
+        ("app_name", "CANoe"),
+        ("name", "x"),
+        ("rx_queue_size", "64"),
+        ("serial", "1234"),
+    ];
+    assert_eq!(extra, expected.map(|(k, v)| (k, v.to_owned())));
+
+    let bus =
+        config("-i pcan --timing f_clock=8_000_000 brp=1 tseg1=11 tseg2=4 sjw=2 nof_samples=1")
+            .unwrap();
+    assert_eq!(bus.nominal_bitrate(), Some(500_000));
+
+    for bad in [
+        "--filter 100",
+        "--filter 100~7FF",
+        "--filter x:1",
+        "-o x",
+        "--nonsense",
+    ] {
+        assert!(config(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn completions() {
+    let out = Buffer::default();
+    run(parse("can completions bash"), &Env::new(out.clone())).unwrap();
+    assert!(out.lines().iter().any(|l| l.contains("logconvert")));
+}

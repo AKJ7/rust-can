@@ -1,10 +1,12 @@
 //! The system calls the `socketcan` crate has no safe form for: receiving with the
-//! message flags, which tell our own frames from others', and reading the MTU.
+//! message flags, which tell our own frames from others', reading the MTU, and sockets of
+//! the broadcast manager.
 #![allow(unsafe_code)]
 
+use std::ffi::CString;
 use std::io;
 use std::mem::{self, MaybeUninit};
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 
 /// `CANFD_MTU`: the size of `struct canfd_frame`.
 pub(super) const FD_MTU: usize = 72;
@@ -25,6 +27,8 @@ pub(super) struct Received {
     pub(super) len: usize,
     /// Whether this very socket sent it.
     pub(super) own: bool,
+    /// Whether any socket on this computer sent it.
+    pub(super) local: bool,
     /// When the kernel got it, in nanoseconds since the Unix epoch.
     pub(super) software: Option<u64>,
     /// When the adapter got it, in nanoseconds of a clock of its own.
@@ -95,6 +99,7 @@ pub(super) fn receive(fd: BorrowedFd<'_>) -> io::Result<Received> {
         bytes,
         len,
         own: msg.msg_flags & libc::MSG_CONFIRM != 0,
+        local: msg.msg_flags & libc::MSG_DONTROUTE != 0,
         software,
         hardware,
     })
@@ -126,4 +131,54 @@ pub(super) fn mtu(fd: BorrowedFd<'_>, interface: &str) -> io::Result<usize> {
     // SAFETY: SIOCGIFMTU succeeded, so this is the field it set.
     let mtu = unsafe { request.ifr_ifru.ifru_mtu };
     usize::try_from(mtu).map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
+/// Opens a socket of the kernel's broadcast manager on a network interface.
+pub(super) fn open_bcm(interface: &str) -> io::Result<OwnedFd> {
+    let name = CString::new(interface)?;
+    // SAFETY: `name` is a C string.
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    if index == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let kind = libc::SOCK_DGRAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK;
+    // SAFETY: takes no pointers.
+    let fd = unsafe { libc::socket(libc::PF_CAN, kind, libc::CAN_BCM) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a new descriptor that nothing else owns.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: a `sockaddr_can` of zeros is valid.
+    let mut address: libc::sockaddr_can = unsafe { mem::zeroed() };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 29
+    {
+        address.can_family = libc::AF_CAN as libc::sa_family_t;
+    }
+    address.can_ifindex = index
+        .try_into()
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
+    #[allow(clippy::cast_possible_truncation)] // a few bytes
+    // SAFETY: `address` is a live `sockaddr_can`, and the length is its size.
+    let result = unsafe {
+        libc::connect(
+            fd.as_raw_fd(),
+            (&raw const address).cast(),
+            mem::size_of::<libc::sockaddr_can>() as libc::socklen_t,
+        )
+    };
+    if result < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(fd)
+}
+
+/// Sends one datagram.
+pub(super) fn send(fd: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<()> {
+    // SAFETY: the pointer and length are those of `bytes`.
+    let n = unsafe { libc::send(fd.as_raw_fd(), bytes.as_ptr().cast(), bytes.len(), 0) };
+    if n < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }

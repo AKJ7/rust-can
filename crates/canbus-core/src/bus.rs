@@ -82,6 +82,8 @@ pub struct BusInfo {
     pub data_bitrate: Option<u32>,
     /// What the bus can do.
     pub capabilities: Capabilities,
+    /// Which adapter it is, such as its name and serial number, when the driver tells.
+    pub device: Option<String>,
 }
 
 impl BusInfo {
@@ -98,6 +100,7 @@ impl BusInfo {
             bitrate: None,
             data_bitrate: None,
             capabilities: Capabilities::empty(),
+            device: None,
         }
     }
 
@@ -119,6 +122,13 @@ impl BusInfo {
     #[must_use]
     pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
         self.capabilities = capabilities;
+        self
+    }
+
+    /// With a description of the adapter.
+    #[must_use]
+    pub fn with_device(mut self, device: impl Into<String>) -> Self {
+        self.device = Some(device.into());
         self
     }
 
@@ -155,6 +165,31 @@ pub(crate) fn unsupported_state(info: &BusInfo, state: BusState) -> Error {
         ErrorKind::Unsupported,
         alloc::format!("{} can't change its state to {state:?}", info.interface),
     )
+}
+
+/// Frames that an adapter or driver sends periodically by itself, from
+/// [`Bus::send_periodic`].
+///
+/// Dropping it stops it, and so does closing the bus.
+pub trait CyclicTask: Send {
+    /// Replaces the frames without disturbing the period. There must be as many as
+    /// before, and each needs the same protocol as the one it replaces.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Closed`] if the bus was closed, and [`ErrorKind::Operation`] if the
+    /// driver refuses.
+    fn update(&mut self, frames: &[Frame]) -> Result<()>;
+
+    /// Stops sending. Succeeds if it has stopped already.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Operation`] if the driver fails.
+    fn stop(&mut self) -> Result<()>;
+
+    /// Whether it is still sending, as far as can be told.
+    fn is_running(&self) -> bool;
 }
 
 /// A CAN bus: one channel of an adapter, opened.
@@ -236,6 +271,28 @@ pub trait Bus: Send + Sync {
         Ok(())
     }
 
+    /// Makes the adapter or driver send frames by itself: one every `period`, in turn,
+    /// starting now, for `duration` or until stopped.
+    ///
+    /// `Ok(None)`, the default, means that it can't, at all or with these frames.
+    /// Programs use `canbus::Periodic` instead, which then sends from a thread. Buses that
+    /// implement this set [`Capabilities::PERIODIC`]. As with [`Bus::send`], this bus
+    /// doesn't receive the frames unless own messages were asked for.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] for frames this bus can't carry, and
+    /// [`ErrorKind::Operation`] if the driver fails.
+    fn send_periodic(
+        &self,
+        frames: &[Frame],
+        period: Duration,
+        duration: Option<Duration>,
+    ) -> Result<Option<Box<dyn CyclicTask>>> {
+        let _ = (frames, period, duration);
+        Ok(None)
+    }
+
     /// Closes the bus.
     ///
     /// # Errors
@@ -274,6 +331,15 @@ impl<B: Bus + ?Sized> Bus for Box<B> {
 
     fn flush_tx(&self) -> Result<()> {
         (**self).flush_tx()
+    }
+
+    fn send_periodic(
+        &self,
+        frames: &[Frame],
+        period: Duration,
+        duration: Option<Duration>,
+    ) -> Result<Option<Box<dyn CyclicTask>>> {
+        (**self).send_periodic(frames, period, duration)
     }
 
     fn close(self: Box<Self>) -> Result<()> {
