@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - run: cargo +stable fmt --all --check
+      - run: cargo +stable clippy --locked --workspace --all-features --all-targets
+      - run: cargo +stable doc --locked --workspace --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  features:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: tools/check-features.sh
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rust-version in Cargo.toml
+      - run: rustup toolchain install 1.85 --profile minimal
+      - run: cargo +1.85 check --locked --workspace --all-features --all-targets
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash # with pipefail, also on Windows
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked --workspace --all-features
+      - name: Record the results per backend
+        run: |
+          mkdir status
+          cargo +stable test --locked -p rust-can --test conformance | tee status/virtual.real.log
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: status-test
+          path: status
+
+  # SocketCAN on the kernel's virtual CAN interfaces, and the real socketcand.
+  vcan:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Load the vcan module
+        run: |
+          sudo modprobe vcan || {
+            sudo apt-get update
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe vcan
+          }
+      - name: Build socketcand
+        run: |
+          git init -q socketcand && cd socketcand
+          git fetch -q --depth 1 https://github.com/linux-can/socketcand.git \
+            343fad6ff62fb3dd1275c4e33a08dc382c987020
+          git checkout -q FETCH_HEAD
+          printf '#define PACKAGE_VERSION "ci"\n#define PACKAGE_NAME "socketcand"\n#define PACKAGE_BUGREPORT ""\n' > config.h
+          gcc -O1 -w -I. -Iinclude -o socketcand.bin src/socketcand.c src/statistics.c \
+            src/beacon.c src/state_{bcm,raw,isotp,control,nobus}.c -lpthread
+      - name: Test
+        run: |
+          mkdir status
+          export CANBUS_TEST_SOCKETCAND="$PWD/socketcand/socketcand.bin"
+          # Ubuntu forbids unprivileged user namespaces, which the script uses.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          tools/test-vcan.sh socketcan | tee status/socketcan.simulated.log
+          tools/test-vcan.sh socketcand | tee status/socketcand.simulated.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: status-vcan
+          path: status
+
+  # The table in the README has to say what the tests above found.
+  status:
+    needs: [test, vcan]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: status-*
+          path: status
+          merge-multiple: true
+      - run: python3 tools/backend_status.py status >> "$GITHUB_STEP_SUMMARY"
+      - run: python3 tools/backend_status.py status --check README.md

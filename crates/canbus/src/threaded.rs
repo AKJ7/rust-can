@@ -203,7 +203,9 @@ impl<B: Bus + 'static> AsyncBus for Threaded<B> {
     }
 }
 
-/// Opens a bus for async use. Must be called in a tokio runtime.
+/// Opens a bus for async use. Must be called in a tokio runtime with I/O and time enabled.
+///
+/// `SocketCAN` uses the runtime directly; the other backends go through [`Threaded`].
 ///
 /// ```
 /// use canbus::{AsyncBus, BusConfig, DataFrame, id};
@@ -223,7 +225,11 @@ impl<B: Bus + 'static> AsyncBus for Threaded<B> {
 ///
 /// Those of [`open`](crate::open).
 pub async fn open_async(config: BusConfig) -> Result<Box<dyn DynAsyncBus>> {
-    // No backend is natively async yet, so all of them get a thread.
-    let bus = blocking(move || Threaded::new(config.open()?)).await?;
-    Ok(Box::new(bus))
+    blocking(move || {
+        if let Some(bus) = crate::registry::open_native_async(&config) {
+            return bus;
+        }
+        Ok(Box::new(Threaded::new(config.open()?)?) as Box<dyn DynAsyncBus>)
+    })
+    .await
 }

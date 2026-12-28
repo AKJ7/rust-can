@@ -7,7 +7,7 @@
 bitflags::bitflags! {
     /// What kind of error was reported. Several classes can be set at once.
     ///
-    /// The first nine flags have the same values as SocketCAN's `CAN_ERR_*` classes.
+    /// The first nine flags have the same values as `SocketCAN`'s `CAN_ERR_*` classes.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     pub struct ErrorClass: u16 {
         /// A transmission timed out.

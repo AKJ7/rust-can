@@ -8,10 +8,16 @@ use crate::{Bus, BusConfig, ConfigLoader, Error, ErrorKind, Result};
 
 type OpenFn = dyn Fn(&BusConfig) -> Result<Box<dyn Bus>> + Send + Sync;
 
+#[cfg(feature = "tokio")]
+type OpenAsyncFn = fn(&BusConfig) -> Result<Box<dyn crate::DynAsyncBus>>;
+
 /// A backend compiled into this crate.
 struct Builtin {
     name: &'static str,
     open: fn(&BusConfig) -> Result<Box<dyn Bus>>,
+    /// For backends that need no thread to be async.
+    #[cfg(feature = "tokio")]
+    open_async: Option<OpenAsyncFn>,
 }
 
 /// The backends whose cargo features are on.
@@ -20,12 +26,28 @@ const BUILTIN: &[Builtin] = &[
     Builtin {
         name: "virtual",
         open: crate::virtual_bus::open,
+        #[cfg(feature = "tokio")]
+        open_async: None,
+    },
+    #[cfg(all(feature = "socketcan", target_os = "linux"))]
+    Builtin {
+        name: "socketcan",
+        open: crate::socketcan::open,
+        #[cfg(feature = "tokio")]
+        open_async: Some(crate::socketcan::open_async),
+    },
+    #[cfg(feature = "socketcand")]
+    Builtin {
+        name: "socketcand",
+        open: crate::socketcand::open,
+        #[cfg(feature = "tokio")]
+        open_async: None,
     },
 ];
 
 /// Every backend this crate has, whether or not its cargo feature is on. Each feature
 /// has its backend's name.
-const FEATURES: &[&str] = &["virtual"];
+const FEATURES: &[&str] = &["socketcan", "socketcand", "virtual"];
 
 /// Interfaces of python-can and `CANExplorer` that have no backend here yet, so that
 /// opening one says so instead of calling the name unknown.
@@ -59,8 +81,6 @@ const PLANNED: &[&str] = &[
     "seeedstudio",
     "serial",
     "slcan",
-    "socketcan",
-    "socketcand",
     "systec",
     "toomoss",
     "tosun",
@@ -167,7 +187,9 @@ pub(crate) fn open_config(config: &BusConfig) -> Result<Box<dyn Bus>> {
     if let Some(factory) = registered {
         return factory(config);
     }
-    let message = if FEATURES.contains(&name) {
+    let message = if name == "socketcan" && !cfg!(target_os = "linux") {
+        "socketcan: only Linux has it; socketcand reaches a Linux computer's interfaces".to_owned()
+    } else if FEATURES.contains(&name) {
         format!("{name}: built without the `{name}` feature")
     } else if PLANNED.contains(&name) {
         format!("{name}: this version of canbus has no backend for it yet")
@@ -178,6 +200,13 @@ pub(crate) fn open_config(config: &BusConfig) -> Result<Box<dyn Bus>> {
         )
     };
     Err(Error::new(ErrorKind::Unavailable, message))
+}
+
+/// Opens a backend that is async by itself; `None` if this one isn't.
+#[cfg(feature = "tokio")]
+pub(crate) fn open_native_async(config: &BusConfig) -> Option<Result<Box<dyn crate::DynAsyncBus>>> {
+    let builtin = BUILTIN.iter().find(|b| b.name == config.interface)?;
+    Some(builtin.open_async?(config))
 }
 
 #[cfg(test)]

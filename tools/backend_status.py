@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Makes the README's table of how well each backend is tested, from test logs.
+
+    backend_status.py LOGS                  print the table
+    backend_status.py LOGS --write README.md
+    backend_status.py LOGS --check README.md  fail if the README says otherwise
+
+LOGS is a directory of `cargo test` outputs named BACKEND.LEVEL.log. The level is `real`
+for the thing itself (adapters on the hardware rig; the virtual bus, which has no
+hardware) or `simulated` for a stand-in (a simulated library, a vcan interface). A
+backend without a passing log is experimental.
+"""
+
+import argparse
+import pathlib
+import re
+import sys
+
+# Every backend of the registry, with what its tests run on.
+BACKENDS = {
+    "virtual": ("Every system", "itself"),
+    "socketcan": ("Linux", "the kernel's `vcan` interfaces"),
+    "socketcand": ("Every system", "socketcand 0.6.1 on `vcan`"),
+}
+START, END = "<!-- backend status: start -->\n", "<!-- backend status: end -->"
+
+
+def passed(log: pathlib.Path) -> bool:
+    """Whether the conformance suite ran and nothing failed."""
+    if not log.exists():
+        return False
+    text = log.read_text(encoding="utf-8", errors="replace")
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    results = re.findall(r"^test result: (\w+)", text, re.MULTILINE)
+    ran = re.search(r"^test (\S+::)?conformance::\S+ \.\.\. ok$", text, re.MULTILINE)
+    return bool(ran) and bool(results) and all(r == "ok" for r in results)
+
+
+def table(logs: pathlib.Path) -> str:
+    lines = ["| Interface | Works on | Status | Tested against |", "| --- | --- | --- | --- |"]
+    for name, (systems, against) in BACKENDS.items():
+        if passed(logs / f"{name}.real.log"):
+            status = "stable"
+        elif passed(logs / f"{name}.simulated.log"):
+            status = "simulated"
+        else:
+            status, against = "experimental", "–"
+        lines.append(f"| `{name}` | {systems} | {status} | {against} |")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("logs", type=pathlib.Path)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--check", type=pathlib.Path, metavar="FILE")
+    action.add_argument("--write", type=pathlib.Path, metavar="FILE")
+    args = parser.parse_args()
+
+    new = table(args.logs)
+    path = args.check or args.write
+    if path is None:
+        print(new, end="")
+        return 0
+    text = path.read_text(encoding="utf-8")
+    before, start, rest = text.partition(START)
+    old, end, after = rest.partition(END)
+    if not start or not end:
+        sys.exit(f"{path} has no status markers")
+    if args.write:
+        path.write_text(before + start + new + end + after, encoding="utf-8")
+    elif old != new:
+        print(f"{path} is out of date. The tests say:\n\n{new}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

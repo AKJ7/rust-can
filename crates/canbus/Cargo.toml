@@ -1,5 +1,5 @@
 [package]
-name = "canbus"
+name = "rust-can"
 description = "Controller Area Network for Rust: one API over every CAN adapter, in the spirit of python-can"
 version.workspace = true
 edition.workspace = true
@@ -9,11 +9,24 @@ license.workspace = true
 repository.workspace = true
 keywords = ["can", "can-bus", "canfd", "automotive", "socketcan"]
 categories = ["hardware-support"]
+readme = "../../README.md"
+
+[lib]
+name = "canbus"
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
-default = ["virtual"]
+default = ["virtual", "socketcan"]
 # The in-process virtual bus (canbus::virtual_bus)
 virtual = []
+# Linux SocketCAN interfaces (canbus::socketcan). Does nothing on other systems
+socketcan = ["dep:socketcan", "dep:libc"]
+# socketcand servers over TCP (canbus::socketcand)
+socketcand = []
+# Loading vendor libraries at runtime (canbus::ffi), for writing backends
+ffi = ["dep:libloading", "dep:libc", "dep:windows-sys"]
 # Async access to every backend: Threaded and open_async
 tokio = ["dep:tokio"]
 # Stream and Sink adapters for async buses
@@ -27,10 +40,25 @@ log.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"], optional = true }
 futures-util = { workspace = true, optional = true }
+libloading = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true, optional = true }
+# AsyncFd
+tokio = { workspace = true, features = ["net"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+socketcan = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, optional = true }
 
 [dev-dependencies]
-canbus = { path = ".", features = ["conformance", "virtual", "tokio", "futures"] }
+canbus = { package = "rust-can", path = ".", features = ["conformance", "virtual", "tokio", "futures", "socketcand"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+socketcan.workspace = true
 
 [lints]
 workspace = true

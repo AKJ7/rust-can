@@ -1,8 +1,8 @@
-//! The core of [canbus](https://docs.rs/canbus): frames, identifiers, bit timing,
+//! The core of [rust-can](https://docs.rs/rust-can): frames, identifiers, bit timing,
 //! errors and the [`Bus`] trait, without any backend.
 //!
-//! Most programs use the `canbus` crate, which re-exports all of this. Depend on
-//! `canbus-core` directly to write a backend in its own crate, or to share frame
+//! Most programs use the `rust-can` crate, which re-exports all of this. Depend on
+//! `rust-can-core` directly to write a backend in its own crate, or to share frame
 //! types with firmware: without the default `std` feature it is `no_std` (it needs
 //! `alloc`).
 //!
@@ -18,6 +18,7 @@
 //! - [`BitTiming`] and [`BitTimingFd`] describe bus timing, ported from python-can.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 #[cfg(feature = "std")]

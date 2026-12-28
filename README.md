@@ -1,0 +1,70 @@
+# rust-can
+
+Controller Area Network for Rust: one API over every CAN adapter, in the spirit of
+[python-can](https://python-can.readthedocs.io). The project is at an early stage: see the
+[changelog](CHANGELOG.md) for what it has.
+
+```toml
+[dependencies]
+rust-can = { git = "https://github.com/AKJ7/rust-can", tag = "v0.2.0" }
+```
+
+```rust
+use canbus::{DataFrame, id};
+
+let bus = canbus::open("socketcan:can0".parse()?)?;
+bus.send(&DataFrame::new(id::standard(0x123)?, &[1, 2, 3])?.into(), None)?;
+while let Some(msg) = bus.recv(None)? {
+    println!("{:?}", msg.frame);
+}
+```
+
+In code, the crate is called `canbus`.
+
+- **`rust-can`** opens buses by name, from code, a string, or python-can's configuration
+  files. With the `tokio` feature, every bus is also async.
+- **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
+
+## Backends
+
+Each is a cargo feature of `rust-can` with the interface's name. `virtual` and `socketcan`
+are on by default.
+
+<!-- backend status: start -->
+| Interface | Works on | Status | Tested against |
+| --- | --- | --- | --- |
+| `virtual` | Every system | stable | itself |
+| `socketcan` | Linux | simulated | the kernel's `vcan` interfaces |
+| `socketcand` | Every system | simulated | socketcand 0.6.1 on `vcan` |
+<!-- backend status: end -->
+
+- **stable:** passes the conformance suite on the real thing.
+- **simulated:** passes it against a stand-in, but has not been tried on hardware here.
+- **experimental:** neither.
+
+Another crate can add a backend with `canbus::register`. The `ffi` feature helps with
+those that need a vendor's library: it is loaded when a bus opens, so nothing has to be
+installed to build. [tests/sim-demo](tests/sim-demo) is a complete example, with a
+simulated library to test against.
+
+## Testing
+
+```sh
+cargo test --workspace --all-features
+tools/test-vcan.sh        # SocketCAN and socketcand; Linux with the vcan module
+tools/check-features.sh   # every feature builds alone
+```
+
+With two or more adapters on one cable, `CANBUS_TEST_RIG` checks that each hears the
+others:
+
+```sh
+CANBUS_TEST_RIG="socketcan:can0@500k socketcan:can1@500k" cargo test --test rig
+```
+
+CI generates the table above from its results. To update it, put the logs of the `test`
+and `vcan` jobs in a directory and run `tools/backend_status.py DIRECTORY --write README.md`.
+
+## License
+
+MIT

@@ -1,0 +1,23 @@
+[package]
+name = "sim-demo"
+description = "A simulated vendor library with a made-up API, to test canbus::ffi and show how to write one"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# The rlib only makes cargo build the library before this package's tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+canbus-core.workspace = true
+sim-core = { path = "../sim-core" }
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["ffi", "conformance", "tokio"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+
+[lints]
+workspace = true

@@ -5,6 +5,7 @@
 //! ```
 
 use std::future::Future;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use tokio::time::timeout;
@@ -151,9 +152,14 @@ pub async fn frame_kinds(h: &impl AsyncHarness) {
 pub async fn cancelled_recv_loses_nothing(h: &impl AsyncHarness) {
     let (a, b) = (h.open(false).await, h.open(false).await);
     let count = 2000u16;
+    let last_received = AtomicU16::new(0);
     let sender = async {
         for i in 0..count {
             send(&a, &std_frame(0x100, &i.to_le_bytes())).await;
+            // Receive queues are finite, so don't get further ahead than any would hold.
+            while i - last_received.load(Ordering::Relaxed) >= 64 {
+                tokio::task::yield_now().await;
+            }
         }
     };
     let mut cancelled = 0u32;
@@ -174,6 +180,7 @@ pub async fn cancelled_recv_loses_nothing(h: &impl AsyncHarness) {
                 );
             };
             assert_eq!(msg.frame, want, "a frame went missing");
+            last_received.store(i, Ordering::Relaxed);
         }
     };
     tokio::join!(sender, receiver);

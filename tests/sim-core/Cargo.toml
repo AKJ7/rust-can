@@ -1,0 +1,17 @@
+[package]
+name = "sim-core"
+description = "The in-memory CAN bus behind the simulated vendor libraries"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+canbus-core = { workspace = true, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[lints]
+workspace = true

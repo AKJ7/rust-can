@@ -1,6 +1,6 @@
 [package]
-name = "canbus-core"
-description = "Frames, identifiers, bit timing and the Bus trait of the canbus crate"
+name = "rust-can-core"
+description = "Frames, identifiers, bit timing and the Bus trait of the rust-can crate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,13 @@ license.workspace = true
 repository.workspace = true
 keywords = ["can", "can-bus", "canfd", "automotive"]
 categories = ["hardware-support", "no-std"]
+readme = "README.md"
+
+[lib]
+name = "canbus_core"
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = ["std"]
