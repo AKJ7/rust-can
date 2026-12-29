@@ -20,10 +20,7 @@ fn node(raw: Option<u8>, identity: Identity) -> Node {
     for (sub, part) in (1..).zip(parts) {
         objects.get_mut(0x1018, sub).unwrap().value = part.to_le_bytes().to_vec();
     }
-    let config = NodeConfig {
-        lss_bitrates: vec![125_000, 500_000],
-        ..NodeConfig::default()
-    };
+    let config = NodeConfig::default().with_lss_bitrates(vec![125_000, 500_000]);
     Node::new(raw.map(id), objects, config).unwrap()
 }
 

@@ -71,14 +71,10 @@ impl Adapters {
 
     /// The configuration for this channel.
     pub fn channel(&self, channel: impl Into<String>) -> BusConfig {
-        BusConfig {
-            bitrate: Some(500_000),
-            fd: self.fd.then_some(FdConfig {
-                data_bitrate: Some(2_000_000),
-            }),
-            ..BusConfig::new(self.kind.interface, channel)
-        }
-        .with_extra("library", self.library.path().to_str().unwrap())
+        BusConfig::new(self.kind.interface, channel)
+            .with_bitrate(500_000)
+            .with_fd(self.fd.then_some(FdConfig::new(2_000_000)))
+            .with_extra("library", self.library.path().to_str().unwrap())
     }
 
     /// The configuration for the next channel.
@@ -119,20 +115,18 @@ impl Adapters {
 
 impl Harness for Adapters {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.config()
-        };
+        let config = self
+            .config()
+            .with_receive_own_messages(receive_own_messages);
         open(config).unwrap()
     }
 }
 
 impl AsyncHarness for Adapters {
     async fn open(&self, receive_own_messages: bool) -> Box<dyn DynAsyncBus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.config()
-        };
+        let config = self
+            .config()
+            .with_receive_own_messages(receive_own_messages);
         open_async(config).await.unwrap()
     }
 }

@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "futures-util",
  "libc",
@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bitflags 2.13.2",
  "embedded-can",
@@ -748,7 +748,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-io"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "chrono",
@@ -759,7 +759,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-python"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "log",
  "pyo3",

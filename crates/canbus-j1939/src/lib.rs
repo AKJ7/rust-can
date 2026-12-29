@@ -15,7 +15,7 @@
 //!
 //! let open = |name, address| {
 //!     let bus = canbus::open(BusConfig::virtual_("j1939-example"))?;
-//!     let config = Config { address: Some(address), ..Config::default() };
+//!     let config = Config::default().with_address(address);
 //!     J1939::open(bus, Name::from_raw(name), config)
 //! };
 //! let engine = open(1, 0x00)?;

@@ -20,6 +20,7 @@ pub struct RequestId(u64);
 
 /// The settings of a [`Master`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MasterConfig {
     /// How long to wait for each answer in an SDO transfer: 500 ms by default.
     pub sdo_timeout: Duration,
@@ -41,6 +42,36 @@ impl Default for MasterConfig {
             lss_scan_timeout: Duration::from_millis(20),
             send_timeout: Duration::from_secs(1),
         }
+    }
+}
+
+impl MasterConfig {
+    /// With [`MasterConfig::sdo_timeout`].
+    #[must_use]
+    pub fn with_sdo_timeout(mut self, sdo_timeout: Duration) -> Self {
+        self.sdo_timeout = sdo_timeout;
+        self
+    }
+
+    /// With [`MasterConfig::lss_timeout`].
+    #[must_use]
+    pub fn with_lss_timeout(mut self, lss_timeout: Duration) -> Self {
+        self.lss_timeout = lss_timeout;
+        self
+    }
+
+    /// With [`MasterConfig::lss_scan_timeout`].
+    #[must_use]
+    pub fn with_lss_scan_timeout(mut self, lss_scan_timeout: Duration) -> Self {
+        self.lss_scan_timeout = lss_scan_timeout;
+        self
+    }
+
+    /// With [`MasterConfig::send_timeout`].
+    #[must_use]
+    pub fn with_send_timeout(mut self, send_timeout: Duration) -> Self {
+        self.send_timeout = send_timeout;
+        self
     }
 }
 

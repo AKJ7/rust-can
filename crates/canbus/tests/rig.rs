@@ -91,10 +91,9 @@ struct Channels {
 impl Harness for Channels {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
         let number = self.next.fetch_add(1, Ordering::Relaxed) % self.configs.len();
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.configs[number].clone()
-        };
+        let config = self.configs[number]
+            .clone()
+            .with_receive_own_messages(receive_own_messages);
         open(config).unwrap()
     }
 }

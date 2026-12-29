@@ -45,12 +45,10 @@ fn both_ways() {
             brs: true,
         },
     ] {
-        let config = Config {
-            format,
-            block_size: 8,
-            max_receive_len: 100_000,
-            ..Config::default()
-        };
+        let config = Config::default()
+            .with_format(format)
+            .with_block_size(8)
+            .with_max_receive_len(100_000);
         let (mut a, mut b) = pair("isotp-both-ways", &config);
         let message: Vec<u8> = (0..=255).cycle().take(70_000).collect();
         let expected = message.clone();
@@ -78,10 +76,7 @@ fn messages_received_while_sending_are_kept() {
 
 #[test]
 fn separation_time_is_kept() {
-    let config = Config {
-        separation_time: 10 * MS,
-        ..Config::default()
-    };
+    let config = Config::default().with_separation_time(10 * MS);
     let (mut a, mut b) = pair("isotp-separation", &config);
     let receiver = thread::spawn(move || b.recv(None).unwrap().unwrap());
     let start = Instant::now();
@@ -92,11 +87,9 @@ fn separation_time_is_kept() {
 
 #[test]
 fn timeouts() {
-    let config = Config {
-        flow_control_timeout: 50 * MS,
-        consecutive_frame_timeout: 50 * MS,
-        ..Config::default()
-    };
+    let config = Config::default()
+        .with_flow_control_timeout(50 * MS)
+        .with_consecutive_frame_timeout(50 * MS);
     let (mut a, b) = pair("isotp-timeouts", &config);
     assert!(a.recv(Some(Duration::ZERO)).unwrap().is_none());
     assert!(a.recv(Some(20 * MS)).unwrap().is_none());
@@ -139,10 +132,7 @@ fn fd_needs_an_fd_bus() {
         max_len: 64,
         brs: false,
     };
-    let config = Config {
-        format,
-        ..Config::default()
-    };
+    let config = Config::default().with_format(format);
     let e = IsoTp::new(bus, Address::normal(std_id(1), std_id(2)), config).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
 }

@@ -19,10 +19,7 @@ fn link(config: Config) -> Link {
 }
 
 fn unpadded() -> Config {
-    Config {
-        padding: None,
-        ..Config::default()
-    }
+    Config::default().with_padding(None)
 }
 
 /// A frame from the other side.
@@ -82,10 +79,7 @@ fn sending_follows_flow_control() {
 
 #[test]
 fn sending_fails() {
-    let config = Config {
-        max_waits: 1,
-        ..Config::default()
-    };
+    let config = Config::default().with_max_waits(1);
     for (frames, error) in [
         (&[&[0x32, 0, 0]][..], IsoTpError::Overflow),
         (&[&[0x35, 0, 0]], IsoTpError::InvalidFlowStatus(5)),
@@ -106,11 +100,7 @@ fn sending_fails() {
 
 #[test]
 fn receiving_controls_the_flow() {
-    let mut link = link(Config {
-        block_size: 1,
-        separation_time: 20 * MS,
-        ..unpadded()
-    });
+    let mut link = link(unpadded().with_block_size(1).with_separation_time(20 * MS));
     link.on_frame(&frame(&[0x10, 16, 0, 1, 2, 3, 4, 5]), ZERO);
     assert_eq!(sent(&mut link, ZERO), [0x30, 1, 20]);
     link.on_frame(&frame(&[0x21, 6, 7, 8, 9, 10, 11, 12]), ZERO);
@@ -127,10 +117,7 @@ fn receiving_fails() {
     let first = frame(&[0x10, 20, 0, 1, 2, 3, 4, 5]);
     let failed = |error| Event::ReceiveFailed(error);
 
-    let mut link = link(Config {
-        max_receive_len: 20,
-        ..Config::default()
-    });
+    let mut link = link(Config::default().with_max_receive_len(20));
     link.on_frame(&first, ZERO);
     link.on_frame(&frame(&[0x22, 0, 0, 0, 0, 0, 0, 0]), ZERO);
     let (expected, received) = (1, 2);
@@ -196,13 +183,10 @@ fn addressing() {
 
 #[test]
 fn fd_frames() {
-    let mut fd = link(Config {
-        format: Format::Fd {
-            max_len: 64,
-            brs: true,
-        },
-        ..unpadded()
-    });
+    let mut fd = link(unpadded().with_format(Format::Fd {
+        max_len: 64,
+        brs: true,
+    }));
     fd.send(&[7; 8]).unwrap();
     let Some(Frame::Fd(single)) = fd.poll_transmit(ZERO) else {
         panic!("not an FD frame");
@@ -234,16 +218,10 @@ fn invalid_configurations() {
             max_len,
             brs: false,
         };
-        let config = Config {
-            format,
-            ..Config::default()
-        };
+        let config = Config::default().with_format(format);
         assert!(Link::new(address, config).is_err(), "{max_len}");
     }
-    let config = Config {
-        separation_time: 128 * MS,
-        ..Config::default()
-    };
+    let config = Config::default().with_separation_time(128 * MS);
     assert!(Link::new(address, config).is_err());
 }
 
@@ -266,14 +244,7 @@ proptest! {
         prefixed: bool,
         separation in 0..2000_u64,
     ) {
-        let config = Config {
-            format,
-            padding,
-            block_size,
-            separation_time: Duration::from_micros(separation),
-            max_receive_len: 6000,
-            ..Config::default()
-        };
+        let config = Config::default().with_format(format).with_padding(padding).with_block_size(block_size).with_separation_time(Duration::from_micros(separation)).with_max_receive_len(6000);
         let (a, b) = (std_id(1), std_id(2));
         let (left, right) = if prefixed {
             (Address::extended(a, b, 3, 4), Address::extended(b, a, 4, 3))
@@ -326,7 +297,7 @@ proptest! {
             Address::normal(a, b)
         };
         let format = Format::Fd { max_len: 64, brs: false };
-        let mut link = Link::new(address, Config { format, block_size: 2, ..Config::default() }).unwrap();
+        let mut link = Link::new(address, Config::default().with_format(format).with_block_size(2)).unwrap();
         link.send(&[0; 500]).unwrap();
         for mut data in frames {
             // Mostly valid types.

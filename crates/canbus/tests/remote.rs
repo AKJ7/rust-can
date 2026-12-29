@@ -191,10 +191,9 @@ fn pass_on(from: &Arc<Client>, text: &str, clients: &[Arc<Client>]) {
 
 impl Harness for Server {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.config(self.bus)
-        };
+        let config = self
+            .config(self.bus)
+            .with_receive_own_messages(receive_own_messages);
         open(config).unwrap()
     }
 }
@@ -249,10 +248,7 @@ fn why_opening_fails() {
         server.config("classic").with_extra("token", "wrong"),
         "token",
     );
-    let fd = BusConfig {
-        fd: Some(FdConfig::default()),
-        ..server.config("classic")
-    };
+    let fd = server.config("classic").with_fd(FdConfig::default());
     fails(fd, "not set up for CAN FD");
     let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = nobody.local_addr().unwrap().port();

@@ -106,14 +106,12 @@ fn check(interface: &str, extended: bool, format: Format, padding: Option<u8>) {
         options.extend(["-L", "72:64:1"]);
         bus.fd = Some(FdConfig::default());
     }
-    let config = Config {
-        format,
-        padding,
-        block_size: 7,
-        separation_time: Duration::from_micros(100),
-        max_receive_len: 5000,
-        ..Config::default()
-    };
+    let config = Config::default()
+        .with_format(format)
+        .with_padding(padding)
+        .with_block_size(7)
+        .with_separation_time(Duration::from_micros(100))
+        .with_max_receive_len(5000);
     // Around the limits of single frames and of the short length.
     for len in [1, 6, 7, 8, 61, 62, 63, 500, 4095, 4096] {
         eprintln!("{len} bytes");

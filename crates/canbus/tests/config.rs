@@ -20,11 +20,9 @@ fn loader() -> ConfigLoader {
 #[test]
 fn default_section() {
     let config = loader().load().unwrap();
-    let want = BusConfig {
-        bitrate: Some(500_000),
-        ..BusConfig::virtual_("007")
-    }
-    .with_extra("app_name", "CANalyzer");
+    let want = BusConfig::virtual_("007")
+        .with_bitrate(500_000)
+        .with_extra("app_name", "CANalyzer");
     assert_eq!(config, want);
 }
 
@@ -33,12 +31,7 @@ fn context_inherits_from_default() {
     let config = loader().context("HS").load().unwrap();
     assert_eq!((&*config.interface, &*config.channel), ("virtual", "hs"));
     assert_eq!(config.bitrate, Some(500_000));
-    assert_eq!(
-        config.fd,
-        Some(FdConfig {
-            data_bitrate: Some(2_000_000)
-        })
-    );
+    assert_eq!(config.fd, Some(FdConfig::new(2_000_000)));
     assert!(config.receive_own_messages);
     assert_eq!(config.extra["rx_queue_size"], Value::Int(100));
 

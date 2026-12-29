@@ -68,10 +68,7 @@ impl Drop for Program {
 
 fn open(interface: &str, name: u64) -> J1939 {
     let bus = canbus::open(BusConfig::new("socketcan", interface)).unwrap();
-    let config = Config {
-        address: Some(0x80),
-        ..Config::default()
-    };
+    let config = Config::default().with_address(0x80);
     J1939::open(bus, Name::from_raw(name), config).unwrap()
 }
 

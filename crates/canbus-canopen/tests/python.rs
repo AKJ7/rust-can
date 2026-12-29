@@ -34,10 +34,7 @@ eds = sys.argv[3]
 
 /// Settings for a slow network.
 fn patient() -> NodeConfig {
-    NodeConfig {
-        sdo_timeout: ms(5000),
-        ..NodeConfig::default()
-    }
+    NodeConfig::default().with_sdo_timeout(ms(5000))
 }
 
 struct Python {
@@ -60,10 +57,7 @@ impl Python {
         let port = start + NEXT.fetch_add(1, Ordering::Relaxed);
         let config = BusConfig::new("udp_multicast", GROUP).with_extra("port", u32::from(port));
         let bus: Arc<dyn Bus> = canbus::open(config).unwrap().into();
-        let config = MasterConfig {
-            sdo_timeout: ms(2000),
-            ..MasterConfig::default()
-        };
+        let config = MasterConfig::default().with_sdo_timeout(ms(2000));
         let network = Network::open_with(bus, config).unwrap();
 
         let eds = Eds {

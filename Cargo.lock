@@ -92,6 +92,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
+name = "bench"
+version = "0.5.0"
+dependencies = [
+ "rust-can",
+ "rust-can-io",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1179,7 +1187,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "futures-util",
  "libc",
@@ -1201,7 +1209,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-bridge32"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "sim-core",
@@ -1211,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-canopen"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "proptest",
  "rust-can",
@@ -1221,7 +1229,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1237,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bitflags 2.13.2",
  "embedded-can",
@@ -1246,7 +1254,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-io"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "chrono",
@@ -1260,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-isotp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "proptest",
  "rust-can",
@@ -1270,7 +1278,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-j1939"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "proptest",
  "rust-can",
@@ -1520,7 +1528,7 @@ dependencies = [
 
 [[package]]
 name = "sim-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can-core",
  "windows-sys 0.61.2",
@@ -1528,7 +1536,7 @@ dependencies = [
 
 [[package]]
 name = "sim-demo"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1538,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "sim-etas"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1547,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "sim-iscan"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1556,7 +1564,7 @@ dependencies = [
 
 [[package]]
 name = "sim-ixxat"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1565,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "sim-ixxat2"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1574,7 +1582,7 @@ dependencies = [
 
 [[package]]
 name = "sim-j2534"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1583,7 +1591,7 @@ dependencies = [
 
 [[package]]
 name = "sim-kvaser"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1592,7 +1600,7 @@ dependencies = [
 
 [[package]]
 name = "sim-kvaser-lin"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1601,7 +1609,7 @@ dependencies = [
 
 [[package]]
 name = "sim-neousys"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1610,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "sim-neovi"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1619,7 +1627,7 @@ dependencies = [
 
 [[package]]
 name = "sim-nican"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1628,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "sim-nixnet"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1637,7 +1645,7 @@ dependencies = [
 
 [[package]]
 name = "sim-pcan"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1646,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "sim-plin"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1655,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "sim-rp1210"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1664,7 +1672,7 @@ dependencies = [
 
 [[package]]
 name = "sim-systec"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1673,7 +1681,7 @@ dependencies = [
 
 [[package]]
 name = "sim-toomoss"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1682,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "sim-tosun"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1691,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "sim-usb2can"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1700,7 +1708,7 @@ dependencies = [
 
 [[package]]
 name = "sim-vector"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1709,7 +1717,7 @@ dependencies = [
 
 [[package]]
 name = "sim-vector-lin"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1718,7 +1726,7 @@ dependencies = [
 
 [[package]]
 name = "sim-zlg"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1953,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "trace-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "libloading",
  "serde_json",
@@ -1961,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "trace-pcan"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rust-can",
  "sim-core",

@@ -1,13 +1,13 @@
 //! Controller Area Network for Rust: one API over every CAN adapter, in the spirit
 //! of [python-can](https://python-can.readthedocs.io).
 //!
-//! This crate is at an early stage: it has the frame types, bit timing, the [`Bus`]
-//! trait and opening buses by name ([`open`], [`open_default`]). The backends so far are
-//! the virtual bus, Linux's `SocketCAN`, socketcand, the adapters of PEAK, Kvaser,
-//! Vector and a dozen other vendors, adapters that look like a serial port, USB adapters with
-//! an open protocol, ELM327 adapters and buses from before CAN, and buses over the network.
-//! Other crates can add theirs with [`register`], and [`detect`](detect::detect) finds out
-//! which channels there are.
+//! It has the frame types, bit timing, the [`Bus`] trait and opening buses by name
+//! ([`open`], [`open_default`]). The backends are the virtual bus, Linux's `SocketCAN`,
+//! socketcand, the adapters of PEAK, Kvaser, Vector and a dozen other vendors, adapters that
+//! look like a serial port, USB adapters with an open protocol, ELM327 adapters and buses
+//! from before CAN, and buses over the network. Most have only been tested against simulated
+//! adapters so far; the README has the status of each. Other crates can add theirs with
+//! [`register`], and [`detect`](detect::detect) finds out which channels there are.
 //!
 //! ```
 //! use canbus::{DataFrame, FdFrame, Frame, id};

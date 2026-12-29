@@ -9,7 +9,7 @@ use canbus_j1939::{Config, J1939, J1939Message, Name, Pgn};
 
 let bus = canbus::open("socketcan:can0".parse()?)?;
 let name = Name::from_raw(0x8000_0000_0000_1234);
-let config = Config { address: Some(0x80), ..Config::default() };
+let config = Config::default().with_address(0x80);
 let node = J1939::open(bus, name, config)?; // claims the address
 
 node.request(Pgn::new(0xFEEC)?, None)?; // who has a vehicle identification number?

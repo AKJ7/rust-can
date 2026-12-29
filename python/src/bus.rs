@@ -74,7 +74,7 @@ impl Bus {
     ) -> PyResult<Self> {
         let mut config = BusConfig::new(interface, channel);
         config.bitrate = bitrate;
-        config.fd = fd.then_some(FdConfig { data_bitrate });
+        config.fd = fd.then(|| FdConfig::new(data_bitrate));
         config.timing = timing.as_deref().map(to_timing).transpose()?;
         config.receive_own_messages = receive_own_messages;
         for (key, value) in extra {

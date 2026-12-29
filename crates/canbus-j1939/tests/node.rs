@@ -42,10 +42,7 @@ fn events(node: &mut Node) -> Vec<Event> {
 }
 
 fn claiming(name: u64, config: Config) -> Node {
-    let config = Config {
-        address: Some(0x80),
-        ..config
-    };
+    let config = config.with_address(0x80);
     let mut node = Node::new(Name::from_raw(name), config).unwrap();
     assert_eq!(
         sent(&mut node, ZERO),
@@ -163,10 +160,7 @@ fn the_lower_name_wins() {
 
 #[test]
 fn another_address() {
-    let config = Config {
-        other_addresses: 0x80..=0x83,
-        ..Config::default()
-    };
+    let config = Config::default().with_other_addresses(0x80..=0x83);
     let mut node = claiming(CAPABLE | 5, config);
     node.on_frame(&claim(0x81, 1), ZERO);
     node.on_frame(&claim(0x80, 2), ZERO);
@@ -295,10 +289,7 @@ fn a_receiver_that_asks_again_and_again() {
 
 #[test]
 fn lost_packets_are_asked_for_again() {
-    let mut node = node(Config {
-        packets_per_block: 3,
-        ..Config::default()
-    });
+    let mut node = node(Config::default().with_packets_per_block(3));
     let rts = frame(0x1CEC_8090, &[16, 28, 0, 4, 0xFF, 0, 0xEF, 0]);
     let data = |n: u8| frame(0x1CEB_8090, &[n; 8]);
     let cts = |packets, next| {
@@ -388,22 +379,10 @@ fn invalid_input() {
     let name = Name::from_raw(1);
     let default = Config::default;
     for config in [
-        Config {
-            address: Some(254),
-            ..default()
-        },
-        Config {
-            other_addresses: 1..=255,
-            ..default()
-        },
-        Config {
-            packets_per_block: 0,
-            ..default()
-        },
-        Config {
-            broadcast_interval: 201 * MS,
-            ..default()
-        },
+        Config::default().with_address(254),
+        Config::default().with_other_addresses(1..=255),
+        Config::default().with_packets_per_block(0),
+        Config::default().with_broadcast_interval(201 * MS),
     ] {
         assert!(Node::new(name, config).is_err());
     }
@@ -423,9 +402,9 @@ proptest! {
         packets_per_block in 2..=255_u8,
         lose in 5..200_usize,
     ) {
-        let config = Config { packets_per_block, ..Config::default() };
+        let config = Config::default().with_packets_per_block(packets_per_block);
         let mut left = node(config.clone());
-        let mut right = Node::new(Name::from_raw(9), Config { address: Some(0x90), ..config }).unwrap();
+        let mut right = Node::new(Name::from_raw(9), config.with_address(0x90)).unwrap();
         sent(&mut right, ZERO);
         right.on_timeout(250 * MS);
         events(&mut right);

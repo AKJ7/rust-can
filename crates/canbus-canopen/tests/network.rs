@@ -180,11 +180,8 @@ fn a_scan_finds_the_nodes_and_devices_on_the_same_network_hear_each_other() {
 
 #[test]
 fn a_new_node_gets_its_id_over_the_bus() {
-    let config = MasterConfig {
-        // A busy computer needs some time to answer.
-        lss_scan_timeout: ms(50),
-        ..MasterConfig::default()
-    };
+    // A busy computer needs some time to answer.
+    let config = MasterConfig::default().with_lss_scan_timeout(ms(50));
     let master = Network::open_with(bus("canopen-lss"), config).unwrap();
     let devices = Network::open(bus("canopen-lss")).unwrap();
     let node = Node::new(None, dictionary(), NodeConfig::default()).unwrap();

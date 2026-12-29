@@ -54,14 +54,10 @@ impl Adapters {
     /// The configuration for the next channel.
     fn config(&self) -> BusConfig {
         let number = self.next.fetch_add(1, Ordering::Relaxed);
-        BusConfig {
-            bitrate: Some(500_000),
-            fd: self.fd.then_some(FdConfig {
-                data_bitrate: Some(2_000_000),
-            }),
-            ..BusConfig::new("vector", number.to_string())
-        }
-        .with_extra("library", self.library.path().to_str().unwrap())
+        BusConfig::new("vector", number.to_string())
+            .with_bitrate(500_000)
+            .with_fd(self.fd.then_some(FdConfig::new(2_000_000)))
+            .with_extra("library", self.library.path().to_str().unwrap())
     }
 
     fn bus(&self) -> Box<dyn Bus> {
@@ -86,20 +82,18 @@ impl Adapters {
 
 impl Harness for Adapters {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.config()
-        };
+        let config = self
+            .config()
+            .with_receive_own_messages(receive_own_messages);
         open(config).unwrap()
     }
 }
 
 impl AsyncHarness for Adapters {
     async fn open(&self, receive_own_messages: bool) -> Box<dyn DynAsyncBus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.config()
-        };
+        let config = self
+            .config()
+            .with_receive_own_messages(receive_own_messages);
         open_async(config).await.unwrap()
     }
 }
@@ -174,10 +168,7 @@ fn every_kind_of_frame() {
 fn finding_channels() {
     let adapters = Adapters::new(false);
     let bus = |channel: &str, option: &str, value: &str| {
-        let config = BusConfig {
-            channel: channel.into(),
-            ..adapters.config()
-        };
+        let config = adapters.config().with_channel(channel);
         open(config.with_extra(option, value))
     };
     let device = |bus: Box<dyn Bus>| bus.info().device.clone().unwrap();
@@ -221,10 +212,7 @@ fn another_program_set_the_channel_up() {
         assert_eq!(same.recv(LONG).unwrap().unwrap().frame, frame(1));
 
         let count = adapters.open_count();
-        let different = BusConfig {
-            bitrate: Some(250_000),
-            ..config.clone()
-        };
+        let different = config.clone().with_bitrate(250_000);
         let err = open(different).err().unwrap();
         assert_eq!(err.kind(), ErrorKind::Initialization);
         assert!(err.message().contains("at 500000"), "{err}");
@@ -244,10 +232,7 @@ fn a_bus_without_a_bitrate_takes_the_channel_as_it_is() {
     let adapters = Adapters::new(false);
     let config = adapters.config();
     let first = open(config.clone()).unwrap();
-    let watching = BusConfig {
-        bitrate: None,
-        ..config
-    };
+    let watching = config.with_bitrate(None);
     let second = open(watching).unwrap();
     assert_eq!(second.info().bitrate, Some(500_000));
     second.send(&frame(1), LONG).unwrap();
@@ -263,13 +248,14 @@ fn exact_timing() {
         tseg2,
         sjw: 1,
     };
-    let with = |segments| BusConfig {
-        bitrate: None,
-        timing: Some(Timing::Classic(
-            BitTiming::new(8_000_000, segments).unwrap(),
-        )),
-        channel: "0".into(),
-        ..adapters.config()
+    let with = |segments| {
+        adapters
+            .config()
+            .with_bitrate(None)
+            .with_timing(Timing::Classic(
+                BitTiming::new(8_000_000, segments).unwrap(),
+            ))
+            .with_channel("0")
     };
     let _first = open(with(segments(13, 2))).unwrap();
     assert_eq!(adapters.bitrates(0).0, 500_000);
@@ -281,11 +267,7 @@ fn exact_timing() {
 fn own_messages() {
     for fd in [false, true] {
         let adapters = Adapters::new(fd);
-        let bus = open(BusConfig {
-            receive_own_messages: true,
-            ..adapters.config()
-        })
-        .unwrap();
+        let bus = open(adapters.config().with_receive_own_messages(true)).unwrap();
         bus.send(&frame(1), LONG).unwrap();
         let msg = bus.recv(LONG).unwrap().unwrap();
         assert_eq!((msg.frame, msg.direction), (frame(1), Direction::Tx));
@@ -313,10 +295,7 @@ fn listen_only() {
     // A program that went before doesn't leave the channel silent.
     quiet.set_state(BusState::ListenOnly).unwrap();
     drop(quiet);
-    let config = BusConfig {
-        channel: "0".into(),
-        ..adapters.config()
-    };
+    let config = adapters.config().with_channel("0");
     let _bus = open(config).unwrap();
     assert!(!silent());
 }
@@ -364,11 +343,7 @@ fn errors_on_the_bus() {
     assert_eq!(e.protocol_violation, Some(ProtocolViolation::Ack));
 
     // A classic controller doesn't understand CAN FD.
-    let classic = open(BusConfig {
-        fd: None,
-        ..adapters.config()
-    })
-    .unwrap();
+    let classic = open(adapters.config().with_fd(None)).unwrap();
     let long = FdFrame::new(id::standard(1).unwrap(), &[0; 64]).unwrap();
     bus.send(&long.into(), LONG).unwrap();
     let msg = classic.recv(LONG).unwrap().unwrap();

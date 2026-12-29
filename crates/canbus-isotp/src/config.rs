@@ -24,12 +24,10 @@ pub enum Format {
 /// ```
 /// use canbus_isotp::{Config, Format};
 ///
-/// let config = Config {
-///     format: Format::Fd { max_len: 64, brs: true },
-///     ..Config::default()
-/// };
+/// let config = Config::default().with_format(Format::Fd { max_len: 64, brs: true });
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Config {
     /// Which frames to send: classic by default.
     pub format: Format,
@@ -76,6 +74,69 @@ impl Default for Config {
 }
 
 impl Config {
+    /// With [`Config::format`].
+    #[must_use]
+    pub fn with_format(mut self, format: Format) -> Self {
+        self.format = format;
+        self
+    }
+
+    /// With [`Config::padding`].
+    #[must_use]
+    pub fn with_padding(mut self, padding: impl Into<Option<u8>>) -> Self {
+        self.padding = padding.into();
+        self
+    }
+
+    /// With [`Config::block_size`].
+    #[must_use]
+    pub fn with_block_size(mut self, block_size: u8) -> Self {
+        self.block_size = block_size;
+        self
+    }
+
+    /// With [`Config::separation_time`].
+    #[must_use]
+    pub fn with_separation_time(mut self, separation_time: Duration) -> Self {
+        self.separation_time = separation_time;
+        self
+    }
+
+    /// With [`Config::max_receive_len`].
+    #[must_use]
+    pub fn with_max_receive_len(mut self, max_receive_len: usize) -> Self {
+        self.max_receive_len = max_receive_len;
+        self
+    }
+
+    /// With [`Config::send_timeout`].
+    #[must_use]
+    pub fn with_send_timeout(mut self, send_timeout: Duration) -> Self {
+        self.send_timeout = send_timeout;
+        self
+    }
+
+    /// With [`Config::flow_control_timeout`].
+    #[must_use]
+    pub fn with_flow_control_timeout(mut self, flow_control_timeout: Duration) -> Self {
+        self.flow_control_timeout = flow_control_timeout;
+        self
+    }
+
+    /// With [`Config::consecutive_frame_timeout`].
+    #[must_use]
+    pub fn with_consecutive_frame_timeout(mut self, consecutive_frame_timeout: Duration) -> Self {
+        self.consecutive_frame_timeout = consecutive_frame_timeout;
+        self
+    }
+
+    /// With [`Config::max_waits`].
+    #[must_use]
+    pub fn with_max_waits(mut self, max_waits: u32) -> Self {
+        self.max_waits = max_waits;
+        self
+    }
+
     /// The longest frame to send.
     pub(crate) fn tx_dl(&self) -> usize {
         match self.format {

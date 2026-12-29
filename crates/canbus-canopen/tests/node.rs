@@ -50,10 +50,7 @@ fn a_node_reports_that_it_started_and_then_waits_for_the_master() {
 
 #[test]
 fn a_node_can_start_by_itself() {
-    let config = NodeConfig {
-        start_operational: true,
-        ..NodeConfig::default()
-    };
+    let config = NodeConfig::default().with_start_operational(true);
     let mut sim = Sim::new([Node::new(Some(id(5)), dictionary(), config).unwrap()]);
     sim.run(ms(1));
     assert_eq!(sim.nodes[0].state(), NmtState::Operational);

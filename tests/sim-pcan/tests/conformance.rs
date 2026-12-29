@@ -51,14 +51,10 @@ impl Adapters {
     /// The configuration for the next adapter.
     fn config(&self) -> BusConfig {
         let number = self.next.fetch_add(1, Ordering::Relaxed);
-        BusConfig {
-            bitrate: Some(500_000),
-            fd: self.fd.then_some(FdConfig {
-                data_bitrate: Some(2_000_000),
-            }),
-            ..BusConfig::new("pcan", format!("PCAN_USBBUS{number}"))
-        }
-        .with_extra("library", self.library.path().to_str().unwrap())
+        BusConfig::new("pcan", format!("PCAN_USBBUS{number}"))
+            .with_bitrate(500_000)
+            .with_fd(self.fd.then_some(FdConfig::new(2_000_000)))
+            .with_extra("library", self.library.path().to_str().unwrap())
     }
 
     fn bus(&self) -> Box<dyn Bus> {
@@ -81,20 +77,18 @@ impl Adapters {
 
 impl Harness for Adapters {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.config()
-        };
+        let config = self
+            .config()
+            .with_receive_own_messages(receive_own_messages);
         open(config).unwrap()
     }
 }
 
 impl AsyncHarness for Adapters {
     async fn open(&self, receive_own_messages: bool) -> Box<dyn DynAsyncBus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.config()
-        };
+        let config = self
+            .config()
+            .with_receive_own_messages(receive_own_messages);
         open_async(config).await.unwrap()
     }
 }
@@ -189,10 +183,7 @@ fn a_channel_opens_once_and_only_with_an_adapter() {
     bus.close().unwrap();
     drop(open(config.clone()).unwrap());
 
-    let missing = BusConfig {
-        channel: "PCAN_PCIBUS1".into(),
-        ..config
-    };
+    let missing = config.with_channel("PCAN_PCIBUS1");
     let err = open(missing).err().unwrap();
     assert_eq!(err.code(), Some(0x1400));
     assert!(err.message().contains("handle is invalid"), "{err}");
@@ -267,11 +258,7 @@ fn bus_off_and_recovery() {
 fn a_classic_controller_reports_fd_frames_as_errors() {
     let adapters = Adapters::new(false);
     let classic = adapters.bus();
-    let fd = open(BusConfig {
-        fd: Some(FdConfig::default()),
-        ..adapters.config()
-    })
-    .unwrap();
+    let fd = open(adapters.config().with_fd(FdConfig::default())).unwrap();
     assert!(
         classic
             .info()

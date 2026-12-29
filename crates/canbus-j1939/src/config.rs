@@ -10,6 +10,7 @@ pub(crate) const MAX_ADDRESS: u8 = 253;
 
 /// The settings of a node.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Config {
     /// The address to claim, 0–253. With `None`, the default, the node only listens to
     /// messages for everyone.
@@ -43,6 +44,41 @@ impl Default for Config {
 }
 
 impl Config {
+    /// With [`Config::address`].
+    #[must_use]
+    pub fn with_address(mut self, address: impl Into<Option<u8>>) -> Self {
+        self.address = address.into();
+        self
+    }
+
+    /// With [`Config::other_addresses`].
+    #[must_use]
+    pub fn with_other_addresses(mut self, other_addresses: RangeInclusive<u8>) -> Self {
+        self.other_addresses = other_addresses;
+        self
+    }
+
+    /// With [`Config::broadcast_interval`].
+    #[must_use]
+    pub fn with_broadcast_interval(mut self, broadcast_interval: Duration) -> Self {
+        self.broadcast_interval = broadcast_interval;
+        self
+    }
+
+    /// With [`Config::packets_per_block`].
+    #[must_use]
+    pub fn with_packets_per_block(mut self, packets_per_block: u8) -> Self {
+        self.packets_per_block = packets_per_block;
+        self
+    }
+
+    /// With [`Config::send_timeout`].
+    #[must_use]
+    pub fn with_send_timeout(mut self, send_timeout: Duration) -> Self {
+        self.send_timeout = send_timeout;
+        self
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         let invalid = |why| Err(Error::new(ErrorKind::InvalidInput, why));
         if self.address.is_some_and(|a| a > MAX_ADDRESS)

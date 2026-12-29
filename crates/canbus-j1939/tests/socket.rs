@@ -23,11 +23,9 @@ fn bus(channel: &str) -> Arc<dyn Bus> {
 }
 
 fn open(channel: &str, name: u64, address: u8) -> canbus::Result<J1939> {
-    let config = Config {
-        address: Some(address),
-        broadcast_interval: MS,
-        ..Config::default()
-    };
+    let config = Config::default()
+        .with_address(address)
+        .with_broadcast_interval(MS);
     J1939::open(bus(channel), Name::from_raw(name), config)
 }
 
@@ -147,10 +145,7 @@ fn a_busy_bus() {
 fn a_failing_bus() {
     let bus = bus("j1939-failing");
     let open = || {
-        let config = Config {
-            address: Some(1),
-            ..Config::default()
-        };
+        let config = Config::default().with_address(1);
         J1939::open(Arc::clone(&bus), Name::from_raw(1), config)
     };
     bus.set_state(BusState::ListenOnly).unwrap();

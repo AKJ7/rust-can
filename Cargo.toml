@@ -34,10 +34,11 @@ members = [
     "tests/sim-zlg",
     "tests/trace-core",
     "tests/trace-pcan",
+    "tools/bench",
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.85"
 authors = ["AKJ7 <akj123429@gmail.com>"]
@@ -49,9 +50,9 @@ repository = "https://github.com/AKJ7/rust-can"
 # rust-can-j1939, rust-can-canopen and rust-can-cli; the names canbus and canbus-core belong to
 # another project on crates.io. In code they are canbus, canbus_core, canbus_io, canbus_isotp,
 # canbus_j1939 and canbus_canopen.
-canbus = { package = "rust-can", path = "crates/canbus", version = "0.4.0", default-features = false }
-canbus-core = { package = "rust-can-core", path = "crates/canbus-core", version = "0.4.0", default-features = false }
-canbus-io = { package = "rust-can-io", path = "crates/canbus-io", version = "0.4.0", default-features = false }
+canbus = { package = "rust-can", path = "crates/canbus", version = "0.5.0", default-features = false }
+canbus-core = { package = "rust-can-core", path = "crates/canbus-core", version = "0.5.0", default-features = false }
+canbus-io = { package = "rust-can-io", path = "crates/canbus-io", version = "0.5.0", default-features = false }
 base64 = "0.22"
 # The local time in ASC files
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

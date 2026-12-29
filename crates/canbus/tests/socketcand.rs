@@ -47,12 +47,10 @@ impl Server {
     }
 
     fn config(&self, channel: &str) -> BusConfig {
-        BusConfig {
-            fd: self.fd.then(FdConfig::default),
-            ..BusConfig::new("socketcand", channel)
-                .with_extra("host", "127.0.0.1")
-                .with_extra("port", u32::from(self.port))
-        }
+        BusConfig::new("socketcand", channel)
+            .with_extra("host", "127.0.0.1")
+            .with_extra("port", u32::from(self.port))
+            .with_fd(self.fd.then(FdConfig::default))
     }
 
     /// Sends text to every client.
@@ -65,10 +63,10 @@ impl Server {
 
 impl Harness for Server {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        open(BusConfig {
-            receive_own_messages,
-            ..self.config("vcan0")
-        })
+        open(
+            self.config("vcan0")
+                .with_receive_own_messages(receive_own_messages),
+        )
         .unwrap()
     }
 }

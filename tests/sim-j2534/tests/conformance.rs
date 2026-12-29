@@ -49,10 +49,7 @@ impl Devices {
     }
 
     fn own(&self) -> BusConfig {
-        BusConfig {
-            receive_own_messages: true,
-            ..self.config()
-        }
+        self.config().with_receive_own_messages(true)
     }
 
     fn sim(&self) -> &'static Sim {
@@ -62,20 +59,19 @@ impl Devices {
 
 impl Harness for Devices {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        open(BusConfig {
-            receive_own_messages,
-            ..self.config()
-        })
+        open(
+            self.config()
+                .with_receive_own_messages(receive_own_messages),
+        )
         .unwrap()
     }
 }
 
 impl AsyncHarness for Devices {
     async fn open(&self, receive_own_messages: bool) -> Box<dyn DynAsyncBus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.config()
-        };
+        let config = self
+            .config()
+            .with_receive_own_messages(receive_own_messages);
         open_async(config).await.unwrap()
     }
 }
@@ -94,10 +90,7 @@ fn opening_and_closing() {
     let devices = Devices::new();
     let sim = devices.sim();
     let (count, bitrate) = (sim.sim_open_count, sim.sim_bitrate);
-    let config = BusConfig {
-        bitrate: Some(250_000),
-        ..devices.config()
-    };
+    let config = devices.config().with_bitrate(250_000);
     let bus = open(config).unwrap();
     // SAFETY: takes nothing.
     assert_eq!(unsafe { bitrate() }, 250_000);
@@ -105,10 +98,7 @@ fn opening_and_closing() {
     let device = bus.info().device.clone().unwrap();
     assert!(device.ends_with("firmware 1.17, driver 3.02"), "{device}");
     bus.close().unwrap();
-    let wrong = BusConfig {
-        bitrate: Some(123_456),
-        ..devices.config()
-    };
+    let wrong = devices.config().with_bitrate(123_456);
     let err = open(wrong).err().unwrap();
     assert_eq!(err.kind(), ErrorKind::Initialization);
     assert!(

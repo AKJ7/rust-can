@@ -22,6 +22,7 @@ use crate::{
 
 /// The settings of a [`Node`] that aren't objects.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct NodeConfig {
     /// Whether to become operational without being told to by a master.
     pub start_operational: bool,
@@ -43,6 +44,36 @@ impl Default for NodeConfig {
             max_object_len: 1 << 20,
             lss_bitrates: Vec::new(),
         }
+    }
+}
+
+impl NodeConfig {
+    /// With [`NodeConfig::start_operational`].
+    #[must_use]
+    pub fn with_start_operational(mut self, start_operational: bool) -> Self {
+        self.start_operational = start_operational;
+        self
+    }
+
+    /// With [`NodeConfig::sdo_timeout`].
+    #[must_use]
+    pub fn with_sdo_timeout(mut self, sdo_timeout: Duration) -> Self {
+        self.sdo_timeout = sdo_timeout;
+        self
+    }
+
+    /// With [`NodeConfig::max_object_len`].
+    #[must_use]
+    pub fn with_max_object_len(mut self, max_object_len: usize) -> Self {
+        self.max_object_len = max_object_len;
+        self
+    }
+
+    /// With [`NodeConfig::lss_bitrates`].
+    #[must_use]
+    pub fn with_lss_bitrates(mut self, lss_bitrates: Vec<u32>) -> Self {
+        self.lss_bitrates = lss_bitrates;
+        self
     }
 }
 

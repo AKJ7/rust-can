@@ -16,50 +16,50 @@ import pathlib
 import re
 import sys
 
-# Every backend of the registry, with what its tests run on.
+# Every backend of the registry, with the systems it works on.
 BACKENDS = {
-    "virtual": ("Every system", "itself"),
-    "socketcan": ("Linux", "the kernel's `vcan` interfaces"),
-    "socketcand": ("Every system", "socketcand 0.6.1 on `vcan`"),
-    "pcan": ("Windows, Linux, macOS", "a simulated PCAN-Basic"),
-    "kvaser": ("Windows, Linux", "a simulated CANlib"),
-    "vector": ("Windows", "a simulated XL Driver Library"),
-    "tosun": ("Windows, Linux", "a simulated libTSCAN"),
-    "zlg": ("Windows", "a simulated zlgcan"),
-    "toomoss": ("Windows, Linux, macOS", "a simulated USB2XXX library"),
-    "ixxat": ("Windows", "a simulated VCI"),
-    "etas": ("Windows", "a simulated BOA"),
-    "nixnet": ("Windows, Linux", "a simulated NI-XNET"),
-    "nican": ("Windows, 32-bit", "a simulated NI-CAN"),
-    "neovi": ("Windows, Linux, macOS", "a simulated icsneo40"),
-    "systec": ("Windows", "a simulated USB-CAN library"),
-    "iscan": ("Windows", "a simulated isCAN library"),
-    "neousys": ("Windows, Linux", "a simulated WDT_DIO"),
-    "usb2can": ("Windows, 32-bit", "a simulated CANAL library"),
-    "j2534": ("Windows", "a simulated J2534 driver"),
-    "rp1210": ("Windows", "a simulated RP1210 driver"),
-    "plin": ("Windows", "a simulated PLIN-API"),
-    "kvaser_lin": ("Windows, Linux", "a simulated LINlib"),
-    "vector_lin": ("Windows", "a simulated XL Driver Library"),
-    "tosun_lin": ("Windows, Linux", "a simulated libTSCAN"),
-    "slcan": ("Every system", "a simulated adapter"),
-    "serial": ("Every system", "a simulated adapter"),
-    "robotell": ("Every system", "a simulated adapter"),
-    "seeedstudio": ("Every system", "a simulated adapter"),
-    "usbcan_analyzer": ("Every system", "a simulated adapter"),
-    "gvret": ("Every system", "a simulated adapter"),
-    "gs_usb": ("Windows, Linux, macOS", "a simulated adapter"),
-    "cantact": ("Windows, Linux, macOS", "a simulated adapter"),
-    "canalystii": ("Windows, Linux, macOS", "a simulated adapter"),
-    "panda": ("Windows, Linux, macOS", "a simulated panda"),
-    "udp_multicast": ("Every system", "itself, but not on macOS"),
-    "canexplorer_remote": ("Every system", "a simulated server"),
-    "panda_udp": ("Every system", "a simulated panda, receiving only"),
-    "elm327": ("Every system", "a simulated adapter"),
-    "elm327_vpw": ("Every system", "a simulated adapter"),
-    "elm327_kline": ("Every system", "a simulated adapter"),
-    "kline_raw": ("Windows, Linux, macOS", "simulated control units"),
-    "j1708": ("Every system", "a simulated bus"),
+    "virtual": "Every system",
+    "socketcan": "Linux",
+    "socketcand": "Every system",
+    "pcan": "Windows, Linux, macOS",
+    "kvaser": "Windows, Linux",
+    "vector": "Windows",
+    "tosun": "Windows, Linux",
+    "zlg": "Windows",
+    "toomoss": "Windows, Linux, macOS",
+    "ixxat": "Windows",
+    "etas": "Windows",
+    "nixnet": "Windows, Linux",
+    "nican": "Windows, 32-bit",
+    "neovi": "Windows, Linux, macOS",
+    "systec": "Windows",
+    "iscan": "Windows",
+    "neousys": "Windows, Linux",
+    "usb2can": "Windows, 32-bit",
+    "j2534": "Windows",
+    "rp1210": "Windows",
+    "plin": "Windows",
+    "kvaser_lin": "Windows, Linux",
+    "vector_lin": "Windows",
+    "tosun_lin": "Windows, Linux",
+    "slcan": "Every system",
+    "serial": "Every system",
+    "robotell": "Every system",
+    "seeedstudio": "Every system",
+    "usbcan_analyzer": "Every system",
+    "gvret": "Every system",
+    "gs_usb": "Windows, Linux, macOS",
+    "cantact": "Windows, Linux, macOS",
+    "canalystii": "Windows, Linux, macOS",
+    "panda": "Windows, Linux, macOS",
+    "udp_multicast": "Every system",
+    "canexplorer_remote": "Every system",
+    "panda_udp": "Every system",
+    "elm327": "Every system",
+    "elm327_vpw": "Every system",
+    "elm327_kline": "Every system",
+    "kline_raw": "Windows, Linux, macOS",
+    "j1708": "Every system",
 }
 # These can't run the whole conformance suite: one doesn't send, some aren't CAN, and an ELM327
 # misses what others send while it sends. Their own tests have to do.
@@ -80,15 +80,15 @@ def passed(log: pathlib.Path) -> bool:
 
 
 def table(logs: pathlib.Path) -> str:
-    lines = ["| Interface | Works on | Status | Tested against |", "| --- | --- | --- | --- |"]
-    for name, (systems, against) in BACKENDS.items():
+    lines = ["| Interface | Works on | Status |", "| --- | --- | --- |"]
+    for name, systems in BACKENDS.items():
         if passed(logs / f"{name}.real.log"):
             status = "stable"
         elif passed(logs / f"{name}.simulated.log"):
             status = "simulated"
         else:
-            status, against = "experimental", "–"
-        lines.append(f"| `{name}` | {systems} | {status} | {against} |")
+            status = "experimental"
+        lines.append(f"| `{name}` | {systems} | {status} |")
     return "\n".join(lines) + "\n"
 
 
