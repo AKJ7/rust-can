@@ -19,13 +19,9 @@ fn exchange() {
         return;
     };
     let bus = |channel: &str| {
-        let config = BusConfig {
-            bitrate: Some(500_000),
-            fd: (fd == "1").then_some(FdConfig {
-                data_bitrate: Some(2_000_000),
-            }),
-            ..BusConfig::new("pcan", channel)
-        };
+        let config = BusConfig::new("pcan", channel)
+            .with_bitrate(500_000)
+            .with_fd((fd == "1").then_some(FdConfig::new(2_000_000)));
         open(config).unwrap()
     };
     let (a, b) = (bus("PCAN_USBBUS1"), bus("PCAN_USBBUS2"));

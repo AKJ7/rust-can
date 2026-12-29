@@ -102,13 +102,13 @@ panda = ["usb"]
 # What these four share. Does nothing alone
 usb = ["dep:nusb"]
 # python-can's buses over UDP multicast (canbus::udp_multicast)
-udp_multicast = ["dep:socket2"]
+udp_multicast = ["dep:socket2", "dep:windows-sys", "windows-sys?/Win32_Networking_WinSock"]
 # Buses that CANExplorer's can-server shares (canbus::remote),
 canexplorer_remote = ["dep:tokio", "tokio?/net", "tokio?/macros", "dep:tokio-tungstenite", "dep:futures-util"]
 # also over TLS. Building this needs a C compiler
 tls = ["tokio-tungstenite?/rustls-tls-native-roots", "dep:rustls"]
 # The CAN stream of comma.ai's white panda over Wi-Fi (canbus::panda_udp)
-panda_udp = []
+panda_udp = ["dep:windows-sys", "windows-sys?/Win32_Networking_WinSock"]
 # Loading vendor libraries at runtime (canbus::ffi), for writing backends
 ffi = ["dep:libloading", "dep:libc", "dep:windows-sys"]
 # Async access to every backend: Threaded and open_async

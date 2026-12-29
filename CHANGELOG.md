@@ -3,7 +3,41 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor
 version may break existing code. All crates share their version.
 
-## 0.4.0 (2026-12-29)
+## 0.5.0 (2026-12-29)
+
+ISO-TP, J1939 and CANopen, and settings that can grow without breaking code. 0.3.0 and 0.4.0
+were never published, so for users of crates.io this release also has all that is listed
+under them. As before, nothing has been tested on a real adapter or with a vendor's driver.
+
+- **Breaking:** `BusConfig`, `FdConfig` and `Message` are now `#[non_exhaustive]`, so that they can
+  get new fields. Other crates can't build them with `BusConfig { … }` any more. Use
+  `BusConfig::new` or `Message::new` and the `with_` methods, of which `BusConfig` has
+  new ones, and `FdConfig::new`. Fields can still be read and assigned:
+
+  ```rust
+  // before
+  BusConfig { bitrate: Some(500_000), ..BusConfig::new("pcan", "PCAN_USBBUS1") }
+  // now
+  BusConfig::new("pcan", "PCAN_USBBUS1").with_bitrate(500_000)
+  ```
+- **ISO-TP:** the new crate `rust-can-isotp` has ISO 15765-2, on classic CAN and CAN FD, with
+  normal, extended and mixed addressing. `IsoTp` sends and receives on a bus, blocking, and
+  `Link` is the protocol alone, also for `no_std`. Tested against Linux's own.
+- **J1939:** the new crate `rust-can-j1939` has address claiming and the transport protocol, for
+  messages of up to 1785 bytes. `J1939` is a node on a bus, with a thread that answers the
+  others, and `Node` is the protocol alone, also for `no_std`. Tested against Linux's own.
+- **CANopen:** the new crate `rust-can-canopen` has devices and masters as in CiA 301, LSS
+  (CiA 305), and EDS and DCF files (CiA 306). `Network` runs them on a bus, with a thread, and
+  `Node` and `Master` are the protocol alone, also for `no_std`. Tested against the Python
+  package `canopen`, and block transfer and LSS also against CANopenNode.
+- **UDP on Windows:** `udp_multicast` and `panda_udp` no longer read with a timeout there, which
+  could lose a message that arrived just as it ran out.
+- `tools/bench.py` compares the speed with python-can's; the README has the results.
+
+Requires Rust 1.85, and a C compiler for the `tls` and `sqlite` features and `rust-can-cli`.
+The Python package needs Python 3.10 and python-can 4.6.
+
+## 0.4.0 (2026-12-29, not published)
 
 LIN, CAN XL, pass-thru devices, the adapters of twelve more vendors, vehicle buses from
 before CAN, and a Python package. As before, nothing has been tested on a real adapter or
@@ -65,7 +99,7 @@ should work unchanged.
 Requires Rust 1.85, and a C compiler for the `tls` and `sqlite` features and `rust-can-cli`.
 The Python package needs Python 3.10 and python-can 4.6.
 
-## 0.3.0 (2026-12-28)
+## 0.3.0 (2026-12-28, not published)
 
 Many more adapters, log files and a command-line program. As before, nothing has been tested
 on a real CAN adapter; the README says what each backend was tested against. Code for 0.2.0

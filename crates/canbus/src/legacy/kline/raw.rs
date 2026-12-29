@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::cable::{Cable, NAME, SYNC, failed};
+use super::clock;
 use super::{ADDRESSING, FUNCTIONAL, KLineFrame, KLineLink, LENGTH, PHYSICAL};
 use crate::legacy::as_can::refused;
 use crate::legacy::worker::{Driver, Sink, Worker};
@@ -191,7 +192,7 @@ impl KwpDriver {
     fn take(&mut self, timeout: Duration, out: &Sink<KLineFrame>) -> Result<bool> {
         let mut bytes = [0; 256];
         let bytes = self.cable.read(&mut bytes, timeout)?;
-        for frame in self.parser.feed(bytes, Instant::now()) {
+        for frame in self.parser.feed(bytes, clock::now()) {
             out.received(frame, Timestamp::now());
         }
         Ok(!bytes.is_empty())
@@ -199,14 +200,14 @@ impl KwpDriver {
 
     /// Waits until nothing was on the line for this long.
     fn wait_quiet(&mut self, pause: Duration, out: &Sink<KLineFrame>) -> Result<()> {
-        let end = Instant::now() + BUSY;
+        let end = clock::now() + BUSY;
         loop {
-            let left = pause.saturating_sub(self.cable.last_byte.elapsed());
+            let left = pause.saturating_sub(clock::since(self.cable.last_byte));
             // Also what was received but not read yet counts.
-            if !self.take(left, out)? && self.cable.last_byte.elapsed() >= pause {
+            if !self.take(left, out)? && clock::since(self.cable.last_byte) >= pause {
                 return Ok(());
             }
-            if Instant::now() > end {
+            if clock::now() > end {
                 return Err(failed("the line is busy"));
             }
         }
@@ -222,7 +223,7 @@ impl KwpDriver {
         let what = "its key bytes";
         let first = self.cable.expect(what, timing.keyword_wait)?;
         let second = self.cable.expect(what, timing.keyword_wait)?;
-        std::thread::sleep(timing.tester_keyword_delay);
+        clock::sleep(timing.tester_keyword_delay);
         self.cable.write(&[!second], timing.p4)?;
         let answer = self.cable.expect("its address", timing.address_wait)?;
         if answer != !address {
@@ -240,15 +241,15 @@ impl KwpDriver {
             .levels(&[(true, timing.fast_low), (false, timing.fast_high)])?;
         let start = KLineFrame::new(mode, target, source, &[START_COMMUNICATION])?;
         self.cable.write(&encode(&start), timing.p4)?;
-        let end = Instant::now() + timing.response_wait + timing.latency;
+        let end = clock::now() + timing.response_wait + timing.latency;
         loop {
-            let left = end.saturating_duration_since(Instant::now());
+            let left = end.saturating_duration_since(clock::now());
             if left.is_zero() {
                 return Err(failed("no answer to StartCommunication"));
             }
             let mut byte = [0];
             let bytes = self.cable.read(&mut byte, left)?;
-            for frame in self.parser.feed(bytes, Instant::now()) {
+            for frame in self.parser.feed(bytes, clock::now()) {
                 match frame.data() {
                     [STARTED, keys @ ..] => {
                         log::debug!("{NAME}: {target:02X} is awake, key bytes {keys:02X?}");
@@ -267,7 +268,7 @@ impl KwpDriver {
 
     fn try_transmit(&mut self, frame: &KLineFrame, out: &Sink<KLineFrame>) -> Result<()> {
         let to = [frame.format() & ADDRESSING, frame.target(), frame.source()];
-        if self.awake != Some(to) || self.cable.last_byte.elapsed() > self.timing.p3_max {
+        if self.awake != Some(to) || clock::since(self.cable.last_byte) > self.timing.p3_max {
             self.awake = None;
             self.wait_quiet(self.timing.idle_before_init, out)?;
             self.parser.clear();
@@ -335,7 +336,7 @@ impl Parser {
         Self {
             gap,
             bytes: Vec::new(),
-            last: Instant::now(),
+            last: clock::now(),
         }
     }
 

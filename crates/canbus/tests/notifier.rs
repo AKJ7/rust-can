@@ -281,12 +281,9 @@ fn stopping_reports_errors_and_dropping_stops() {
 #[test]
 fn gateways_in_both_directions_do_not_loop() {
     let own = |channel: &str| -> Arc<dyn Bus> {
-        canbus::open(BusConfig {
-            receive_own_messages: true,
-            ..BusConfig::virtual_(channel)
-        })
-        .unwrap()
-        .into()
+        canbus::open(BusConfig::virtual_(channel).with_receive_own_messages(true))
+            .unwrap()
+            .into()
     };
     let (a, b) = (own("gateway-a"), own("gateway-b"));
     let to_b = Notifier::new([Arc::clone(&a)]).with(Redirect::to(Arc::clone(&b)));

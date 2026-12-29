@@ -27,6 +27,7 @@ use std::time::Duration;
 use socket2::{Domain, Protocol as SocketProtocol, Socket, Type};
 
 use crate::detect::{DetectOptions, Detected};
+use crate::udp;
 use crate::wire::{Queue, is_timeout};
 use crate::{
     Bus, BusConfig, BusInfo, Capabilities, DataFrame, Direction, Error, ErrorFrame, ErrorKind,
@@ -180,8 +181,9 @@ fn receiver(config: &UdpMulticastConfig) -> io::Result<UdpSocket> {
         IpAddr::V4(group) => socket.join_multicast_v4(group, &Ipv4Addr::UNSPECIFIED)?,
         IpAddr::V6(group) => socket.join_multicast_v6(group, 0)?,
     }
-    socket.set_read_timeout(Some(READ_TIMEOUT))?;
-    Ok(socket.into())
+    let socket = socket.into();
+    udp::set_timeout(&socket, READ_TIMEOUT)?;
+    Ok(socket)
 }
 
 /// A socket of its own, so that its address tells which messages are from this bus.
@@ -319,11 +321,16 @@ struct Receiver {
 }
 
 impl Receiver {
+    fn receive(&self, buffer: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        udp::readable(&self.input, READ_TIMEOUT)?;
+        self.input.recv_from(buffer)
+    }
+
     fn run(&self) {
         let mut buffer = [0; MAX_DATAGRAM];
         let (mut foreign, mut dropped_fd) = (false, false);
         while !self.stop.load(Ordering::Relaxed) {
-            let (len, from) = match self.input.recv_from(&mut buffer) {
+            let (len, from) = match self.receive(&mut buffer) {
                 Ok(received) => received,
                 Err(e) if is_timeout(&e) || e.kind() == io::ErrorKind::Interrupted => continue,
                 // Windows says so if a datagram is longer than the buffer.

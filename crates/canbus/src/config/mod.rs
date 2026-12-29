@@ -15,10 +15,20 @@ use crate::{BitTiming, BitTimingFd, Bus, Error, ErrorKind, Result};
 
 /// CAN FD settings. Having any at all asks for a CAN FD bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct FdConfig {
     /// The data phase bitrate, in bit/s. Some backends don't need it, because the
     /// bitrate is set outside the program.
     pub data_bitrate: Option<u32>,
+}
+
+impl FdConfig {
+    /// Settings with this data phase bitrate, in bit/s, or `None`.
+    pub fn new(data_bitrate: impl Into<Option<u32>>) -> Self {
+        Self {
+            data_bitrate: data_bitrate.into(),
+        }
+    }
 }
 
 /// An exact bit timing, for when a bitrate alone is not enough.
@@ -35,13 +45,9 @@ pub enum Timing {
 /// ```
 /// use canbus::{BusConfig, FdConfig};
 ///
-/// let config = BusConfig {
-///     interface: "virtual".into(),
-///     channel: "demo".into(),
-///     bitrate: Some(500_000),
-///     fd: Some(FdConfig { data_bitrate: Some(2_000_000) }),
-///     ..Default::default()
-/// };
+/// let config = BusConfig::new("virtual", "demo")
+///     .with_bitrate(500_000)
+///     .with_fd(FdConfig::new(2_000_000));
 /// // The same, as a command line would give it:
 /// assert_eq!("virtual:demo@500k/2M".parse::<BusConfig>()?, config);
 /// # Ok::<(), canbus::Error>(())
@@ -53,6 +59,7 @@ pub enum Timing {
 /// `k` or `M` suffix. A data bitrate asks for CAN FD. The channel may contain `:` but
 /// not `@`; build a `BusConfig` directly for a channel that does.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub struct BusConfig {
     /// The backend, by python-can's interface name: `virtual`, `socketcan`, `pcan`, …
     pub interface: String,
@@ -86,6 +93,41 @@ impl BusConfig {
     /// A virtual bus on the given channel. (`virtual` is a reserved word.)
     pub fn virtual_(channel: impl Into<String>) -> Self {
         Self::new("virtual", channel)
+    }
+
+    /// With [`BusConfig::channel`].
+    #[must_use]
+    pub fn with_channel(mut self, channel: impl Into<String>) -> Self {
+        self.channel = channel.into();
+        self
+    }
+
+    /// With [`BusConfig::bitrate`].
+    #[must_use]
+    pub fn with_bitrate(mut self, bitrate: impl Into<Option<u32>>) -> Self {
+        self.bitrate = bitrate.into();
+        self
+    }
+
+    /// With [`BusConfig::fd`].
+    #[must_use]
+    pub fn with_fd(mut self, fd: impl Into<Option<FdConfig>>) -> Self {
+        self.fd = fd.into();
+        self
+    }
+
+    /// With [`BusConfig::timing`].
+    #[must_use]
+    pub fn with_timing(mut self, timing: impl Into<Option<Timing>>) -> Self {
+        self.timing = timing.into();
+        self
+    }
+
+    /// With [`BusConfig::receive_own_messages`].
+    #[must_use]
+    pub fn with_receive_own_messages(mut self, receive_own_messages: bool) -> Self {
+        self.receive_own_messages = receive_own_messages;
+        self
     }
 
     /// With a backend-specific option.

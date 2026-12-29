@@ -59,10 +59,9 @@ impl Devices {
 impl LinHarness for Devices {
     fn open(&self, mode: LinMode, own_messages: bool) -> Box<dyn LinBus> {
         let number = self.next.fetch_add(1, Ordering::Relaxed);
-        let config = BusConfig {
-            receive_own_messages: own_messages,
-            ..self.config(&format!("SIM{}:{}@{mode}", number % 2, number / 2))
-        };
+        let config = self
+            .config(&format!("SIM{}:{}@{mode}", number % 2, number / 2))
+            .with_receive_own_messages(own_messages);
         lin::open(&config).unwrap()
     }
 

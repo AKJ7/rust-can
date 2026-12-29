@@ -37,7 +37,7 @@ The exit code is 0 if all went well, 1 for an error, and 2 for wrong arguments.
 
 ## Installing
 
-`cargo install --git https://github.com/AKJ7/rust-can rust-can-cli`, or one of the binaries
+`cargo install rust-can-cli`, or one of the binaries
 that are built for each release. Of the two for Linux, `musl` runs everywhere, but can't
 load vendors' libraries, which `pcan`, `kvaser` and others need. `gnu` can, and needs the glibc of a
 system that isn't older than the one it was built on. Keep `rust-can-bridge32.exe` next to

@@ -20,8 +20,8 @@ with can.Bus("can0", interface="rust_socketcan") as bus:
 ```
 
 - **The interfaces** are listed in
-  [rust-can's README](https://github.com/AKJ7/rust-can#backends), with what each was tested
-  against. Most were only tested against simulated adapters.
+  [rust-can's README](https://github.com/AKJ7/rust-can#backends), with the status of
+  each. Most were only tested against simulated adapters.
 - **Options** are python-can's: `bitrate`, `fd`, `data_bitrate`, `timing`, `can_filters`,
   `receive_own_messages` and `state`. The backend's own can be given too. Those it doesn't
   know are ignored, with a warning in the log.

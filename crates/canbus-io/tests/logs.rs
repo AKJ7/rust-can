@@ -213,9 +213,14 @@ fn files_of_python_can() {
     #[cfg(feature = "mf4")]
     {
         let mut mf4 = file("mf4");
+        // It starts in local time too. The clocks differ by quarters of an hour.
+        let quarter = 15 * 60 * 1_000_000_000;
+        let start = (mf4[0].timestamp.as_nanos() + 500) / 1000 * 1000;
+        assert_eq!(start % quarter, START * 1000 % quarter);
         for msg in &mut mf4 {
             // Calculated with floating-point numbers too.
             let nanos = (msg.timestamp.as_nanos() + 500) / 1000 * 1000;
+            let nanos = nanos - start + START * 1000;
             msg.timestamp = Timestamp::from_nanos(nanos, TimestampSource::Unknown);
         }
         assert_eq!(mf4, python_can_messages());

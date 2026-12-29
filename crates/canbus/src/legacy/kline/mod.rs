@@ -32,6 +32,8 @@
 #[cfg(feature = "kline_raw")]
 mod cable;
 #[cfg(feature = "kline_raw")]
+mod clock;
+#[cfg(feature = "kline_raw")]
 mod kw1281;
 #[cfg(feature = "kline_raw")]
 mod raw;

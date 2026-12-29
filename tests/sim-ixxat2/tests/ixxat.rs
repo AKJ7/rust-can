@@ -46,9 +46,7 @@ fn settings_reach_the_driver() {
     ]);
 
     let mut fast = config.clone();
-    fast.fd = Some(FdConfig {
-        data_bitrate: Some(8_000_000),
-    });
+    fast.fd = Some(FdConfig::new(8_000_000));
     drop(open(fast.with_extra("ssp_dbr", 300)).unwrap());
     settings(&[("data_tseg1", 400), ("data_ssp", 300)]);
 

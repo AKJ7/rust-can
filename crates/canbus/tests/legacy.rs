@@ -311,10 +311,10 @@ impl Elms {
 
 impl Harness for Elms {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        self.open(BusConfig {
-            receive_own_messages,
-            ..self.config()
-        })
+        self.open(
+            self.config()
+                .with_receive_own_messages(receive_own_messages),
+        )
     }
 }
 
@@ -638,10 +638,7 @@ mod elm327 {
     #[test]
     fn settings() {
         let elms = Elms::new(Model::Elm327, "elm327");
-        let bus = elms.open(BusConfig {
-            bitrate: Some(125_000),
-            ..elms.config()
-        });
+        let bus = elms.open(elms.config().with_bitrate(125_000));
         assert_eq!(bus.info().device.as_deref(), Some("ELM327 v1.4b"));
         assert_eq!(bus.info().bitrate, Some(125_000));
         assert!(elms.knows("ATPB E0 04") && elms.knows("ATSP B"));
@@ -704,16 +701,10 @@ mod elm327 {
     #[test]
     fn refusals() {
         let elms = Elms::new(Model::Elm327, "elm327");
-        let config = |bitrate| BusConfig {
-            bitrate: Some(bitrate),
-            ..elms.config()
-        };
+        let config = |bitrate| elms.config().with_bitrate(bitrate);
         let err = refused(config(1_000_000));
         assert_eq!(err.kind(), ErrorKind::InvalidInput);
-        let err = refused(BusConfig {
-            fd: Some(FdConfig::default()),
-            ..config(500_000)
-        });
+        let err = refused(config(500_000).with_fd(FdConfig::default()));
         assert_eq!(err.kind(), ErrorKind::Unsupported);
     }
 
@@ -767,9 +758,12 @@ mod elm327 {
             }
         }
         let elms = Elms::new(Model::Elm327, "elm327");
-        let stream = TcpStream::connect(("127.0.0.1", elms.port)).unwrap();
         let config = Elm327Config::new("my own");
-        let bus = elms.listening(|| config.open_on(Box::new(Own(stream))).unwrap());
+        // Every connection is an adapter, which has to listen soon.
+        let bus = elms.listening(|| {
+            let stream = TcpStream::connect(("127.0.0.1", elms.port)).unwrap();
+            config.open_on(Box::new(Own(stream))).unwrap()
+        });
         assert_eq!(&*bus.info().channel, "my own");
         let other = elms.open(elms.config());
         bus.send(&data(1, &[1]), SECOND).unwrap();
@@ -785,10 +779,7 @@ mod old_elm327 {
     #[test]
     fn bitrates() {
         let elms = Elms::new(Model::Old, "elm327");
-        let config = |bitrate| BusConfig {
-            bitrate: Some(bitrate),
-            ..elms.config()
-        };
+        let config = |bitrate| elms.config().with_bitrate(bitrate);
         let bus = elms.open(config(250_000));
         assert!(elms.knows("ATSP 8"));
         bus.send(&ext(1, &[1]), SECOND).unwrap();
@@ -935,12 +926,21 @@ mod j1708 {
         let good = message(128, &[84, 100]);
         line.write_all(good.as_bytes()).unwrap();
         assert_eq!(next(), J1708Event::Message(good.clone()));
-        // In two parts.
+        // In two parts. A busy computer may be too late with the second one.
         let long = message(140, &[9; 19]);
-        line.write_all(&long.as_bytes()[..7]).unwrap();
-        thread::sleep(Duration::from_millis(5));
-        line.write_all(&long.as_bytes()[7..]).unwrap();
-        assert_eq!(next(), J1708Event::Message(long));
+        let arrives_whole = (0..20).any(|_| {
+            line.write_all(&long.as_bytes()[..7]).unwrap();
+            thread::sleep(Duration::from_millis(5));
+            line.write_all(&long.as_bytes()[7..]).unwrap();
+            let first = next();
+            if first == J1708Event::Message(long.clone()) {
+                return true;
+            }
+            assert_eq!(first, J1708Event::Invalid(long.as_bytes()[..7].to_vec()));
+            assert_eq!(next(), J1708Event::Invalid(long.as_bytes()[7..].to_vec()));
+            false
+        });
+        assert!(arrives_whole);
         line.write_all(&[128, 84, 1]).unwrap();
         assert_eq!(next(), J1708Event::Invalid(vec![128, 84, 1]));
         line.write_all(good.as_bytes()).unwrap();

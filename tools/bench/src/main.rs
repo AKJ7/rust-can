@@ -1,0 +1,163 @@
+//! The Rust half of `tools/bench.py`, which runs it and says what is measured. Prints lines
+//! of a name and nanoseconds per message.
+
+use std::error::Error;
+use std::hint::black_box;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use canbus::{Bus, DataFrame, Frame, IdExt as _, Message, id};
+
+type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
+
+const REPEATS: usize = 9;
+const BATCH: u32 = 100;
+const WARM_UP: u32 = 1000;
+const TIMEOUT: Option<Duration> = Some(Duration::from_secs(1));
+
+fn main() -> Result {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args[..] {
+        ["frame"] => build_frames(),
+        ["bus", name, bus] => send_and_receive(name, bus),
+        ["echo", bus] => echo(bus),
+        ["round-trip", bus] => round_trip(bus),
+        ["files", directory, ref extensions @ ..] => files(Path::new(directory), extensions),
+        _ => Err("run tools/bench.py instead".into()),
+    }
+}
+
+#[allow(clippy::cast_precision_loss)] // only for display
+fn per_message(time: Duration, messages: usize) -> f64 {
+    time.as_nanos() as f64 / messages as f64
+}
+
+fn report(name: &str, mut results: Vec<f64>) {
+    results.sort_by(f64::total_cmp);
+    println!("{name}\t{}", results[results.len() / 2]);
+}
+
+fn frame(i: u32) -> Result<Frame> {
+    let mut data = [1, 2, 3, 4, 5, 6, 7, 8];
+    data[..4].copy_from_slice(&i.to_le_bytes());
+    let id = id::standard(u16::try_from(i & 0x7FF)?)?;
+    Ok(DataFrame::new(id, &data)?.into())
+}
+
+fn build_frames() -> Result {
+    const COUNT: u32 = 10_000_000;
+    let mut results = Vec::new();
+    for _ in 0..REPEATS {
+        let start = Instant::now();
+        for i in 0..COUNT {
+            black_box(frame(black_box(i))?);
+        }
+        results.push(per_message(start.elapsed(), COUNT as usize));
+    }
+    report("frame", results);
+    Ok(())
+}
+
+/// Sends some frames, then receives them on another bus, all in one thread.
+fn send_and_receive(name: &str, bus: &str) -> Result {
+    const ROUNDS: usize = 1000;
+    let (from, to) = (canbus::open(bus.parse()?)?, canbus::open(bus.parse()?)?);
+    let frames = (0..BATCH).map(frame).collect::<Result<Vec<_>>>()?;
+    let (mut sent, mut received) = (Vec::new(), Vec::new());
+    for _ in 0..REPEATS {
+        let (mut sending, mut receiving) = (Duration::ZERO, Duration::ZERO);
+        for _ in 0..ROUNDS {
+            let start = Instant::now();
+            for frame in &frames {
+                from.send(frame, None)?;
+            }
+            sending += start.elapsed();
+            let start = Instant::now();
+            for _ in &frames {
+                black_box(to.recv(TIMEOUT)?.ok_or("a frame was lost")?);
+            }
+            receiving += start.elapsed();
+        }
+        sent.push(per_message(sending, ROUNDS * frames.len()));
+        received.push(per_message(receiving, ROUNDS * frames.len()));
+    }
+    report(&format!("{name} send"), sent);
+    report(&format!("{name} receive"), received);
+    Ok(())
+}
+
+/// Sends back what it receives, until it is killed.
+fn echo(bus: &str) -> Result {
+    let bus = canbus::open(bus.parse()?)?;
+    println!("ready");
+    loop {
+        if let Some(msg) = bus.recv(None)? {
+            bus.send(&msg.frame, None)?;
+        }
+    }
+}
+
+fn round_trip(bus: &str) -> Result {
+    let bus = canbus::open(bus.parse()?)?;
+    let mut results = Vec::new();
+    for i in 0..WARM_UP + 20_000 {
+        let frame = frame(i)?;
+        let start = Instant::now();
+        bus.send(&frame, None)?;
+        let answer = bus.recv(TIMEOUT)?.ok_or("no answer")?;
+        let time = start.elapsed();
+        if answer.frame != frame {
+            return Err("a wrong answer".into());
+        }
+        if i >= WARM_UP {
+            results.push(per_message(time, 1));
+        }
+    }
+    report("round trip", results);
+    Ok(())
+}
+
+/// Reads python-can's file of each format, and writes the same messages to one of its own.
+fn files(directory: &Path, extensions: &[&str]) -> Result {
+    let messages: Vec<Message> =
+        canbus_io::read(directory.join("python.log"))?.collect::<canbus::Result<_>>()?;
+    for extension in extensions {
+        let path = directory.join(format!("python.{extension}"));
+        let (mut count, mut sum) = (0_u64, 0_u64);
+        for msg in canbus_io::read(&path)? {
+            let frame = msg?.frame;
+            count += 1;
+            sum += frame.id().map_or(0, |id| u64::from(id.as_raw()));
+            sum += frame.data().iter().map(|&b| u64::from(b)).sum::<u64>();
+        }
+        println!("check {extension}\t{count} {sum}");
+
+        let mut results = Vec::new();
+        for _ in 0..REPEATS {
+            let start = Instant::now();
+            for msg in canbus_io::read(&path)? {
+                black_box(msg?);
+            }
+            results.push(per_message(start.elapsed(), messages.len()));
+        }
+        report(&format!("read {extension}"), results);
+
+        let path = directory.join(format!("rust.{extension}"));
+        let mut results = Vec::new();
+        for _ in 0..REPEATS {
+            if path.exists() {
+                std::fs::remove_file(&path)?;
+            }
+            let start = Instant::now();
+            let mut log = canbus_io::create(&path)?;
+            for msg in &messages {
+                log.write(msg)?;
+            }
+            log.finish()?;
+            results.push(per_message(start.elapsed(), messages.len()));
+        }
+        report(&format!("write {extension}"), results);
+    }
+    Ok(())
+}

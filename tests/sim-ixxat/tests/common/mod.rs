@@ -108,8 +108,10 @@ fn the_adapter_sends_periodically() {
     }
     assert!(start.elapsed() > period * 3);
     task.update(&[frame(2)]).unwrap();
+    // Those from before may still be waiting, as many as the time allowed.
+    let before = start.elapsed().as_millis() / period.as_millis() + 1;
     let changed = |_| b.recv(LONG).unwrap().unwrap().frame == frame(2);
-    assert!((0..3).any(changed));
+    assert!((0..=before).any(changed));
     let err = task.update(&[frame(1), frame(2)]).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidInput);
     task.stop().unwrap();
@@ -123,10 +125,13 @@ fn the_adapter_sends_periodically() {
     let limited = a.send_periodic(&[frame(3)], period, duration).unwrap();
     assert_eq!(adapters.setting("count"), Some(3));
     sleep(Duration::from_millis(150));
-    assert!(!limited.unwrap().is_running());
+    let limited = limited.unwrap();
+    assert!(!limited.is_running());
     for _ in 0..3 {
         assert_eq!(b.recv(LONG).unwrap().unwrap().frame, frame(3));
     }
+    // Not before, as it would take back what a late adapter has yet to send.
+    drop(limited);
     assert_eq!(b.recv(SHORT).unwrap(), None);
 
     // What it can't do is left to a thread.

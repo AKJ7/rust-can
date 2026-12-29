@@ -119,20 +119,20 @@ macro_rules! vcan_xl {
 
 impl Harness for Vcan {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        open(BusConfig {
-            receive_own_messages,
-            ..self.config()
-        })
+        open(
+            self.config()
+                .with_receive_own_messages(receive_own_messages),
+        )
         .unwrap()
     }
 }
 
 impl AsyncHarness for Vcan {
     async fn open(&self, receive_own_messages: bool) -> Box<dyn DynAsyncBus> {
-        open_async(BusConfig {
-            receive_own_messages,
-            ..self.config()
-        })
+        open_async(
+            self.config()
+                .with_receive_own_messages(receive_own_messages),
+        )
         .await
         .unwrap()
     }
@@ -174,10 +174,7 @@ fn xl_frames() {
     let vcan = vcan_xl!();
     let config = vcan.config().with_extra("xl", true);
     let bus = open(config.clone()).unwrap();
-    let echo = BusConfig {
-        receive_own_messages: true,
-        ..config
-    };
+    let echo = config.with_receive_own_messages(true);
     let echo = open(echo).unwrap();
     assert_eq!(bus.info().protocol, Protocol::Xl);
     assert!(bus.info().capabilities.contains(Capabilities::XL));
@@ -301,10 +298,7 @@ fn info_comes_from_the_interface() {
     assert_eq!(bus.info().bitrate, None);
     assert_eq!(bus.state().unwrap(), BusState::Active);
 
-    let config = BusConfig {
-        fd: Some(FdConfig::default()),
-        ..vcan.config()
-    };
+    let config = vcan.config().with_fd(FdConfig::default());
     let err = open(config).err().unwrap();
     assert_eq!(err.kind(), ErrorKind::Initialization);
     assert!(err.message().contains("MTU is 16"), "{err}");
@@ -314,10 +308,7 @@ fn info_comes_from_the_interface() {
 #[test]
 fn a_bitrate_on_a_virtual_interface_is_ignored() {
     let vcan = vcan!(false);
-    let config = BusConfig {
-        bitrate: Some(500_000),
-        ..vcan.config()
-    };
+    let config = vcan.config().with_bitrate(500_000);
     assert_eq!(open(config).unwrap().info().bitrate, None);
 }
 
@@ -563,12 +554,9 @@ fn some_periodic_tasks_need_a_thread() {
 fn periodic_frames_are_own_messages() {
     let vcan = vcan!(false);
     let a: Arc<dyn Bus> = vcan.bus().into();
-    let echo: Arc<dyn Bus> = open(BusConfig {
-        receive_own_messages: true,
-        ..vcan.config()
-    })
-    .unwrap()
-    .into();
+    let echo: Arc<dyn Bus> = open(vcan.config().with_receive_own_messages(true))
+        .unwrap()
+        .into();
     let period = Duration::from_millis(1);
     let task = Periodic::start(&a, &[frame(0)], period).spawn().unwrap();
     for n in 1..100 {

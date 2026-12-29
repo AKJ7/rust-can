@@ -22,6 +22,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::detect::{DetectOptions, Detected};
+use crate::udp;
 use crate::wire::{Queue, is_timeout};
 use crate::{
     Bus, BusConfig, BusInfo, Capabilities, DataFrame, Direction, Error, ErrorKind, Filter, Frame,
@@ -155,9 +156,7 @@ impl PandaUdpBus {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(failed)?;
         // Then only the panda's datagrams are received.
         socket.connect(address).map_err(failed)?;
-        socket
-            .set_read_timeout(Some(READ_TIMEOUT))
-            .map_err(failed)?;
+        udp::set_timeout(&socket, READ_TIMEOUT).map_err(failed)?;
         socket.send(b"hello").map_err(failed)?;
         let queue = Arc::new(Queue::new(NAME));
         let stop = Arc::<AtomicBool>::default();
@@ -240,7 +239,9 @@ impl Receiver {
                     log::debug!("{NAME}: asking for the stream failed: {e}");
                 }
             }
-            let len = match self.socket.recv(&mut buffer) {
+            let received = udp::readable(&self.socket, READ_TIMEOUT)
+                .and_then(|()| self.socket.recv(&mut buffer));
+            let len = match received {
                 Ok(len) => len,
                 Err(e) if is_timeout(&e) => continue,
                 Err(e) => {

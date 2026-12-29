@@ -76,20 +76,19 @@ impl Devices {
 
 impl Harness for Devices {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        open(BusConfig {
-            receive_own_messages,
-            ..self.named("SIM32:2")
-        })
+        open(
+            self.named("SIM32:2")
+                .with_receive_own_messages(receive_own_messages),
+        )
         .unwrap()
     }
 }
 
 impl AsyncHarness for Devices {
     async fn open(&self, receive_own_messages: bool) -> Box<dyn DynAsyncBus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.named("SIM32:2")
-        };
+        let config = self
+            .named("SIM32:2")
+            .with_receive_own_messages(receive_own_messages);
         open_async(config).await.unwrap()
     }
 }
@@ -119,10 +118,7 @@ fn channels() {
     assert!(message(devices.named("J1939ONLY:1")).contains("no CAN"));
     let missing = message(devices.named("NONE:1"));
     assert!(missing.contains("installed: SIM32, J1939ONLY"), "{missing}");
-    let slow = BusConfig {
-        bitrate: Some(83_333),
-        ..devices.named("SIM32:1")
-    };
+    let slow = devices.named("SIM32:1").with_bitrate(83_333);
     assert!(message(slow).ends_with("Invalid protocol"));
     drop(bus);
     // SAFETY: takes nothing.

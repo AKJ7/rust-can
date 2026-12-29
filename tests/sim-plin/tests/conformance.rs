@@ -53,10 +53,9 @@ impl Adapter {
 impl LinHarness for Adapter {
     fn open(&self, mode: LinMode, own_messages: bool) -> Box<dyn LinBus> {
         let number = self.next.fetch_add(1, Ordering::Relaxed);
-        let config = BusConfig {
-            receive_own_messages: own_messages,
-            ..self.config(&format!("{number}@{mode}"))
-        };
+        let config = self
+            .config(&format!("{number}@{mode}"))
+            .with_receive_own_messages(own_messages);
         lin::open(&config).unwrap()
     }
 }
@@ -98,10 +97,7 @@ fn joins_a_channel_that_is_set_up() {
     let _first = lin::open(&adapter.config("1")).unwrap();
     let _second = lin::open(&adapter.config("1")).unwrap();
     assert_eq!(setups(), 1);
-    let other = BusConfig {
-        bitrate: Some(9600),
-        ..adapter.config("1")
-    };
+    let other = adapter.config("1").with_bitrate(9600);
     let third = lin::open(&other).unwrap();
     assert_eq!(setups(), 2);
     assert_eq!(third.info().baudrate, 9600);

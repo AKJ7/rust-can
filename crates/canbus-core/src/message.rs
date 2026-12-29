@@ -153,6 +153,7 @@ pub enum Direction {
 /// Generic over the frame type, so other buses (LIN, K-Line) can use the same
 /// envelope. For CAN it is [`Frame`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Message<F = Frame> {
     /// The frame.
     pub frame: F,

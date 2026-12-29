@@ -17,18 +17,14 @@ impl VirtualHarness {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let channel = format!("conformance-{}", NEXT.fetch_add(1, Ordering::Relaxed));
         Self {
-            config: BusConfig {
-                fd: fd.then(FdConfig::default),
-                ..BusConfig::virtual_(channel)
-            },
+            config: BusConfig::virtual_(channel).with_fd(fd.then(FdConfig::default)),
         }
     }
 
     fn config(&self, receive_own_messages: bool) -> BusConfig {
-        BusConfig {
-            receive_own_messages,
-            ..self.config.clone()
-        }
+        self.config
+            .clone()
+            .with_receive_own_messages(receive_own_messages)
     }
 }
 

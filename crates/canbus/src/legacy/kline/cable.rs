@@ -1,8 +1,8 @@
 //! The bytes and levels on a K-Line, through a cable that does nothing but convert voltages.
 
-use std::thread;
 use std::time::{Duration, Instant};
 
+use super::clock;
 use crate::legacy::{Transport, lost};
 use crate::wire::is_timeout;
 use crate::{Error, ErrorKind, Result};
@@ -32,7 +32,7 @@ impl Cable {
             // With a start and a stop bit.
             byte_time: Duration::from_secs(10) / baud_rate.max(1),
             latency,
-            last_byte: Instant::now(),
+            last_byte: clock::now(),
         }
     }
 
@@ -41,7 +41,7 @@ impl Cable {
         match self.transport.read(bytes, timeout) {
             Ok(0) => Err(lost(NAME, std::io::ErrorKind::UnexpectedEof.into())),
             Ok(n) => {
-                self.last_byte = Instant::now();
+                self.last_byte = clock::now();
                 Ok(&bytes[..n])
             }
             Err(e) if is_timeout(&e) => Ok(&[]),
@@ -51,9 +51,9 @@ impl Cable {
 
     /// Reads one byte that has to come now.
     pub(super) fn expect(&mut self, what: &str, timeout: Duration) -> Result<u8> {
-        let end = Instant::now() + timeout + self.latency;
+        let end = clock::now() + timeout + self.latency;
         loop {
-            let left = end.saturating_duration_since(Instant::now());
+            let left = end.saturating_duration_since(clock::now());
             if let [byte] = self.read(&mut [0], left)? {
                 return Ok(*byte);
             }
@@ -67,11 +67,11 @@ impl Cable {
     pub(super) fn write(&mut self, bytes: &[u8], pause: Duration) -> Result<()> {
         for (i, byte) in bytes.iter().enumerate() {
             if i > 0 {
-                thread::sleep(self.byte_time + pause);
+                clock::sleep(self.byte_time + pause);
             }
             self.transport.write(&[*byte]).map_err(|e| lost(NAME, e))?;
         }
-        self.last_byte = Instant::now();
+        self.last_byte = clock::now();
         for byte in bytes {
             let echo = self.expect(
                 "back what was sent; is the cable on a K-Line?",
@@ -89,7 +89,7 @@ impl Cable {
     /// Makes the line low (true) or high for some time each. It has to end high.
     pub(super) fn levels(&mut self, levels: &[(bool, Duration)]) -> Result<()> {
         // From the start, so that delays don't add up.
-        let mut end = Instant::now();
+        let mut end = clock::now();
         for (i, (low, time)) in levels.iter().enumerate() {
             self.transport.set_break(*low).map_err(|e| match e.kind() {
                 std::io::ErrorKind::Unsupported => failed("this port can't hold the line low"),
@@ -103,7 +103,7 @@ impl Cable {
             }
             wait_until(end);
         }
-        self.last_byte = Instant::now();
+        self.last_byte = clock::now();
         Ok(())
     }
 
@@ -129,7 +129,7 @@ fn five_baud_levels(byte: u8, bit: Duration) -> Vec<(bool, Duration)> {
 }
 
 fn wait_until(time: Instant) {
-    thread::sleep(time.saturating_duration_since(Instant::now()));
+    clock::sleep(time.saturating_duration_since(clock::now()));
 }
 
 #[cfg(test)]

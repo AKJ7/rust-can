@@ -1,12 +1,13 @@
 ![rust-can: one API over every CAN adapter](assets/banner.svg)
 
 Controller Area Network for Rust: one API over every CAN adapter, in the spirit of
-[python-can](https://python-can.readthedocs.io). The project is at an early stage: see the
-[changelog](CHANGELOG.md) for what it has.
+[python-can](https://python-can.readthedocs.io). Most backends have only been tested against
+simulated adapters so far: see [their status](#backends). Before 1.0, a new minor version may
+break existing code; the [changelog](CHANGELOG.md) says what changed.
 
 ```toml
 [dependencies]
-rust-can = { git = "https://github.com/AKJ7/rust-can", tag = "v0.4.0" }
+rust-can = "0.5"
 ```
 
 ```rust
@@ -25,6 +26,10 @@ In code, the crate is called `canbus`.
   files. With the `tokio` feature, every bus is also async.
 - **`rust-can-io`** reads and writes log files: BLF, MF4, ASC, candump, TRC, CSV and
   python-can's SQLite databases.
+- **`rust-can-isotp`** has ISO-TP, for messages longer than a frame, as in UDS and OBD-II.
+- **`rust-can-j1939`** has SAE J1939, the protocol of trucks, buses and farm machines.
+- **`rust-can-canopen`** has CANopen, the protocol of machines and drives, for devices and
+  masters.
 - **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
 - **`rust-can-bridge32`** runs 32-bit J2534 and RP1210 drivers for 64-bit programs.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
@@ -50,7 +55,7 @@ notifier.stop()?;
 ## Command line
 
 ```sh
-cargo install --git https://github.com/AKJ7/rust-can rust-can-cli
+cargo install rust-can-cli
 
 can detect                                         # which channels are there?
 can logger -i socketcan -c can0 -f drive.blf       # record until Ctrl+C
@@ -60,6 +65,51 @@ can logconvert drive.blf drive.asc
 ```
 
 [Its README](crates/canbus-cli/README.md) has the rest.
+
+## ISO-TP
+
+`rust-can-isotp` sends and receives messages longer than a CAN frame (ISO 15765-2), on
+classic CAN and CAN FD:
+
+```rust
+use canbus_isotp::{Address, Config, IsoTp};
+
+let address = Address::normal(id::standard(0x7E0)?, id::standard(0x7E8)?);
+let mut ecu = IsoTp::new(bus, address, Config::default())?;
+ecu.send(&[0x22, 0xF1, 0x90])?;
+let answer = ecu.recv(Some(Duration::from_secs(1)))?;
+```
+
+## J1939
+
+`rust-can-j1939` claims an address, and sends and receives messages of up to 1785 bytes. A
+thread answers the other nodes:
+
+```rust
+use canbus_j1939::{Config, J1939, J1939Message, Name, Pgn};
+
+let config = Config::default().with_address(0x80);
+let node = J1939::open(bus, Name::from_raw(0x8000_0000_0000_1234), config)?;
+node.send(&J1939Message::new(Pgn::new(0xEF00)?, [7; 100]).with_destination(0x90))?;
+let msg = node.recv(Some(Duration::from_secs(1)))?;
+```
+
+## CANopen
+
+`rust-can-canopen` reads and writes the objects of other nodes, sets up and receives their
+PDOs, watches their states, and gives them node-IDs. It can also be a device itself, with
+objects from an EDS file:
+
+```rust
+use canbus_canopen::{Network, NmtCommand, NodeId};
+
+let network = Network::open(bus)?;
+let drive = network.node(NodeId::new(5)?);
+let device_type: u32 = drive.read(0x1000, 0)?;
+drive.write(0x1017, 0, &500_u16)?; // a heartbeat every 500 ms
+drive.command(NmtCommand::Start);
+let event = network.recv_event(Some(Duration::from_secs(1)))?;
+```
 
 ## Finding adapters
 
@@ -128,56 +178,92 @@ measured on the first 2 million of them.
 Measured by `tools/bench_blf.py` on a computer with 8 threads, of which python-can uses one
 and `rust-can-io` two.
 
+`tools/bench.py` compares more with python-can: classic frames with eight bytes, on buses and
+in log files of 100,200 messages. These are medians with python-can 4.7.0 and Python 3.13 on
+an Intel Core Ultra 5 226V. SocketCAN was measured on a `vcan` interface, so without an
+adapter or the time that frames take on a real bus.
+
+| Time per frame | rust-can | python-can | |
+| --- | --- | --- | --- |
+| Build a frame | 7.8 ns | 367 ns | 47× |
+| `virtual`: send | 210 ns | 2.6 µs | 12× |
+| `virtual`: receive | 95 ns | 570 ns | 6.0× |
+| `socketcan`: send | 624 ns | 2.5 µs | 4.1× |
+| `socketcan`: receive | 456 ns | 2.1 µs | 4.7× |
+| `socketcan`: to another process and back | 6.3 µs | 14.6 µs | 2.3× |
+
+| Read, per message | rust-can | python-can | |
+| --- | --- | --- | --- |
+| BLF | 55 ns | 1.0 µs | 19× |
+| MF4 | 290 ns | 10.5 µs | 36× |
+| ASC | 314 ns | 2.3 µs | 7.4× |
+| candump | 276 ns | 1.6 µs | 5.7× |
+| TRC | 440 ns | 1.1 µs | 2.4× |
+| CSV | 200 ns | 789 ns | 3.9× |
+| SQLite | 438 ns | 1.2 µs | 2.7× |
+
+| Write, per message | rust-can | python-can | |
+| --- | --- | --- | --- |
+| BLF | 721 ns | 1.4 µs | 1.9× |
+| MF4 | 368 ns | 37.7 µs | 102× |
+| ASC | 488 ns | 1.6 µs | 3.3× |
+| candump | 405 ns | 621 ns | 1.5× |
+| TRC | 552 ns | 2.8 µs | 5.0× |
+| CSV | 213 ns | 532 ns | 2.5× |
+| SQLite | 478 ns | 1.2 µs | 2.4× |
+
+rust-can's MF4 file was a quarter larger than python-can's; the others were about the same size.
+
 ## Backends
 
 Each is a cargo feature of `rust-can` with the interface's name. `virtual` and `socketcan`
 are on by default.
 
 <!-- backend status: start -->
-| Interface | Works on | Status | Tested against |
-| --- | --- | --- | --- |
-| `virtual` | Every system | stable | itself |
-| `socketcan` | Linux | simulated | the kernel's `vcan` interfaces |
-| `socketcand` | Every system | simulated | socketcand 0.6.1 on `vcan` |
-| `pcan` | Windows, Linux, macOS | simulated | a simulated PCAN-Basic |
-| `kvaser` | Windows, Linux | simulated | a simulated CANlib |
-| `vector` | Windows | simulated | a simulated XL Driver Library |
-| `tosun` | Windows, Linux | simulated | a simulated libTSCAN |
-| `zlg` | Windows | simulated | a simulated zlgcan |
-| `toomoss` | Windows, Linux, macOS | simulated | a simulated USB2XXX library |
-| `ixxat` | Windows | simulated | a simulated VCI |
-| `etas` | Windows | simulated | a simulated BOA |
-| `nixnet` | Windows, Linux | simulated | a simulated NI-XNET |
-| `nican` | Windows, 32-bit | simulated | a simulated NI-CAN |
-| `neovi` | Windows, Linux, macOS | simulated | a simulated icsneo40 |
-| `systec` | Windows | simulated | a simulated USB-CAN library |
-| `iscan` | Windows | simulated | a simulated isCAN library |
-| `neousys` | Windows, Linux | simulated | a simulated WDT_DIO |
-| `usb2can` | Windows, 32-bit | simulated | a simulated CANAL library |
-| `j2534` | Windows | simulated | a simulated J2534 driver |
-| `rp1210` | Windows | simulated | a simulated RP1210 driver |
-| `plin` | Windows | simulated | a simulated PLIN-API |
-| `kvaser_lin` | Windows, Linux | simulated | a simulated LINlib |
-| `vector_lin` | Windows | simulated | a simulated XL Driver Library |
-| `tosun_lin` | Windows, Linux | simulated | a simulated libTSCAN |
-| `slcan` | Every system | simulated | a simulated adapter |
-| `serial` | Every system | simulated | a simulated adapter |
-| `robotell` | Every system | simulated | a simulated adapter |
-| `seeedstudio` | Every system | simulated | a simulated adapter |
-| `usbcan_analyzer` | Every system | simulated | a simulated adapter |
-| `gvret` | Every system | simulated | a simulated adapter |
-| `gs_usb` | Windows, Linux, macOS | simulated | a simulated adapter |
-| `cantact` | Windows, Linux, macOS | simulated | a simulated adapter |
-| `canalystii` | Windows, Linux, macOS | simulated | a simulated adapter |
-| `panda` | Windows, Linux, macOS | simulated | a simulated panda |
-| `udp_multicast` | Every system | stable | itself, but not on macOS |
-| `canexplorer_remote` | Every system | simulated | a simulated server |
-| `panda_udp` | Every system | simulated | a simulated panda, receiving only |
-| `elm327` | Every system | simulated | a simulated adapter |
-| `elm327_vpw` | Every system | simulated | a simulated adapter |
-| `elm327_kline` | Every system | simulated | a simulated adapter |
-| `kline_raw` | Windows, Linux, macOS | simulated | simulated control units |
-| `j1708` | Every system | simulated | a simulated bus |
+| Interface | Works on | Status |
+| --- | --- | --- |
+| `virtual` | Every system | stable |
+| `socketcan` | Linux | simulated |
+| `socketcand` | Every system | simulated |
+| `pcan` | Windows, Linux, macOS | simulated |
+| `kvaser` | Windows, Linux | simulated |
+| `vector` | Windows | simulated |
+| `tosun` | Windows, Linux | simulated |
+| `zlg` | Windows | simulated |
+| `toomoss` | Windows, Linux, macOS | simulated |
+| `ixxat` | Windows | simulated |
+| `etas` | Windows | simulated |
+| `nixnet` | Windows, Linux | simulated |
+| `nican` | Windows, 32-bit | simulated |
+| `neovi` | Windows, Linux, macOS | simulated |
+| `systec` | Windows | simulated |
+| `iscan` | Windows | simulated |
+| `neousys` | Windows, Linux | simulated |
+| `usb2can` | Windows, 32-bit | simulated |
+| `j2534` | Windows | simulated |
+| `rp1210` | Windows | simulated |
+| `plin` | Windows | simulated |
+| `kvaser_lin` | Windows, Linux | simulated |
+| `vector_lin` | Windows | simulated |
+| `tosun_lin` | Windows, Linux | simulated |
+| `slcan` | Every system | simulated |
+| `serial` | Every system | simulated |
+| `robotell` | Every system | simulated |
+| `seeedstudio` | Every system | simulated |
+| `usbcan_analyzer` | Every system | simulated |
+| `gvret` | Every system | simulated |
+| `gs_usb` | Windows, Linux, macOS | simulated |
+| `cantact` | Windows, Linux, macOS | simulated |
+| `canalystii` | Windows, Linux, macOS | simulated |
+| `panda` | Windows, Linux, macOS | simulated |
+| `udp_multicast` | Every system | stable |
+| `canexplorer_remote` | Every system | simulated |
+| `panda_udp` | Every system | simulated |
+| `elm327` | Every system | simulated |
+| `elm327_vpw` | Every system | simulated |
+| `elm327_kline` | Every system | simulated |
+| `kline_raw` | Windows, Linux, macOS | simulated |
+| `j1708` | Every system | simulated |
 <!-- backend status: end -->
 
 - **stable:** passes the conformance suite on the real thing.
@@ -195,7 +281,7 @@ with a simulated library to test against.
 
 ```sh
 cargo test --workspace --all-features
-tools/test-vcan.sh        # SocketCAN and socketcand; Linux with the vcan module
+tools/test-vcan.sh        # SocketCAN, socketcand and ISO-TP; Linux with the vcan module
 tools/check-features.sh   # every feature builds alone
 tools/check_logs.py check # log files, against python-can (pip install python-can asammdf)
 cd python && maturin develop && pytest    # the Python package; see its README

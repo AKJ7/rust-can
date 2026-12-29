@@ -51,14 +51,10 @@ impl Adapters {
     /// The configuration for the next channel.
     fn config(&self) -> BusConfig {
         let number = self.next.fetch_add(1, Ordering::Relaxed);
-        BusConfig {
-            bitrate: Some(500_000),
-            fd: self.fd.then_some(FdConfig {
-                data_bitrate: Some(2_000_000),
-            }),
-            ..BusConfig::new("kvaser", number.to_string())
-        }
-        .with_extra("library", self.library.path().to_str().unwrap())
+        BusConfig::new("kvaser", number.to_string())
+            .with_bitrate(500_000)
+            .with_fd(self.fd.then_some(FdConfig::new(2_000_000)))
+            .with_extra("library", self.library.path().to_str().unwrap())
     }
 
     fn bus(&self) -> Box<dyn Bus> {
@@ -78,20 +74,18 @@ impl Adapters {
 
 impl Harness for Adapters {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.config()
-        };
+        let config = self
+            .config()
+            .with_receive_own_messages(receive_own_messages);
         open(config).unwrap()
     }
 }
 
 impl AsyncHarness for Adapters {
     async fn open(&self, receive_own_messages: bool) -> Box<dyn DynAsyncBus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.config()
-        };
+        let config = self
+            .config()
+            .with_receive_own_messages(receive_own_messages);
         open_async(config).await.unwrap()
     }
 }
@@ -123,9 +117,7 @@ fn bitrates_reach_the_driver() {
     assert_eq!(adapters.bitrates(0), (500_000, 2_000_000));
     assert_eq!(bus.info().bitrate, Some(500_000));
     let mut config = adapters.config();
-    config.fd = Some(FdConfig {
-        data_bitrate: Some(5_000_000),
-    });
+    config.fd = Some(FdConfig::new(5_000_000));
     let _bus = open(config).unwrap();
     assert_eq!(adapters.bitrates(1), (500_000, 5_000_000));
 
@@ -184,10 +176,7 @@ fn timestamps_go_on_when_the_counter_starts_again() {
 #[test]
 fn channels_are_found_by_serial_number() {
     let adapters = Adapters::new(false);
-    let named = |channel: &str| BusConfig {
-        channel: channel.into(),
-        ..adapters.config()
-    };
+    let named = |channel: &str| adapters.config().with_channel(channel);
     let bus = open(named("serial:1002/2")).unwrap();
     assert_eq!(
         bus.info().device.as_deref(),
@@ -205,10 +194,7 @@ fn sharing_a_channel() {
     let adapters = Adapters::new(false);
     let config = adapters.config();
     let first = open(config.clone()).unwrap();
-    let watching = BusConfig {
-        receive_own_messages: true,
-        ..config.clone()
-    };
+    let watching = config.clone().with_receive_own_messages(true);
     let second = open(watching.with_extra("no_init_access", true)).unwrap();
     let caps = second.info().capabilities;
     assert!(!caps.contains(Capabilities::CONFIGURE));
@@ -273,11 +259,7 @@ fn bus_off_and_recovery() {
 fn a_classic_controller_reports_fd_frames_as_errors() {
     let adapters = Adapters::new(false);
     let classic = adapters.bus();
-    let fd = open(BusConfig {
-        fd: Some(FdConfig::default()),
-        ..adapters.config()
-    })
-    .unwrap();
+    let fd = open(adapters.config().with_fd(FdConfig::default())).unwrap();
     let long = FdFrame::new(id::standard(1).unwrap(), &[0; 64]).unwrap();
     fd.send(&long.into(), LONG).unwrap();
     let Frame::Error(e) = classic.recv(LONG).unwrap().unwrap().frame else {

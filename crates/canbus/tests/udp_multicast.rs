@@ -32,11 +32,9 @@ impl Group {
     }
 
     fn config(&self) -> BusConfig {
-        BusConfig {
-            fd: self.fd.then(FdConfig::default),
-            ..BusConfig::new("udp_multicast", self.address)
-        }
-        .with_extra("port", u32::from(self.port))
+        BusConfig::new("udp_multicast", self.address)
+            .with_fd(self.fd.then(FdConfig::default))
+            .with_extra("port", u32::from(self.port))
     }
 }
 
@@ -44,10 +42,9 @@ const GROUP: &str = "239.74.163.2";
 
 impl Harness for Group {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..self.config()
-        };
+        let config = self
+            .config()
+            .with_receive_own_messages(receive_own_messages);
         open(config).unwrap()
     }
 }

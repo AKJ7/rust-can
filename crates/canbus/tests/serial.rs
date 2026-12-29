@@ -109,10 +109,8 @@ impl Adapters {
     }
 
     fn config(&self) -> BusConfig {
-        BusConfig {
-            fd: self.fd.then(FdConfig::default),
-            ..BusConfig::new(self.interface, format!("socket://127.0.0.1:{}", self.port))
-        }
+        BusConfig::new(self.interface, format!("socket://127.0.0.1:{}", self.port))
+            .with_fd(self.fd.then(FdConfig::default))
     }
 
     /// Opens a bus and waits until its adapter is ready, as not all of them answer.
@@ -150,10 +148,10 @@ impl Adapters {
 
 impl Harness for Adapters {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        self.open(BusConfig {
-            receive_own_messages,
-            ..self.config()
-        })
+        self.open(
+            self.config()
+                .with_receive_own_messages(receive_own_messages),
+        )
     }
 }
 
@@ -612,10 +610,9 @@ impl Proxy {
     }
 
     fn config(&self, adapters: &Adapters) -> BusConfig {
-        BusConfig {
-            channel: format!("socket://127.0.0.1:{}", self.port),
-            ..adapters.config()
-        }
+        adapters
+            .config()
+            .with_channel(format!("socket://127.0.0.1:{}", self.port))
     }
 
     fn unplug(&self) {
@@ -647,12 +644,11 @@ mod slcan {
     fn settings() {
         let adapters = adapters();
         let bus = adapters.open(
-            BusConfig {
-                bitrate: Some(250_000),
-                ..adapters.config()
-            }
-            .with_extra("listen_only", true)
-            .with_extra("timestamps", true),
+            adapters
+                .config()
+                .with_bitrate(250_000)
+                .with_extra("listen_only", true)
+                .with_extra("timestamps", true),
         );
         assert_eq!(adapters.commands(), ["C", "S5", "Z1", "L"]);
         assert_eq!(bus.info().bitrate, Some(250_000));
@@ -681,10 +677,7 @@ mod slcan {
 
     #[test]
     fn a_refused_bitrate() {
-        let config = BusConfig {
-            bitrate: Some(83_300),
-            ..adapters().config()
-        };
+        let config = adapters().config().with_bitrate(83_300);
         let err = refused(config);
         assert_eq!(err.kind(), ErrorKind::Initialization);
         assert!(err.to_string().contains("bit timing"), "{err}");
@@ -749,10 +742,7 @@ mod robotell {
     #[test]
     fn settings() {
         let adapters = adapters();
-        let bus = adapters.open(BusConfig {
-            bitrate: Some(1_000_000),
-            ..adapters.config()
-        });
+        let bus = adapters.open(adapters.config().with_bitrate(1_000_000));
         let expected = ["1FFFEC0=0", "1FFFED0=1000000", "1FFFFF0=0", "1FFFFF1=0"];
         assert_eq!(adapters.commands(), expected);
         let device = bus.info().device.as_deref().unwrap();
@@ -760,10 +750,7 @@ mod robotell {
             device.contains("01FFFFF001FFFFF001FFFFF101FFFFF1"),
             "{device}"
         );
-        let fast = BusConfig {
-            bitrate: Some(1_000_001),
-            ..adapters.config()
-        };
+        let fast = adapters.config().with_bitrate(1_000_001);
         assert_eq!(refused(fast).kind(), ErrorKind::InvalidInput);
     }
 
@@ -786,11 +773,10 @@ mod seeedstudio {
     fn settings() {
         let adapters = adapters();
         let bus = adapters.open(
-            BusConfig {
-                bitrate: Some(125_000),
-                ..adapters.config()
-            }
-            .with_extra("operation_mode", "silent"),
+            adapters
+                .config()
+                .with_bitrate(125_000)
+                .with_extra("operation_mode", "silent"),
         );
         let command =
             "[AA, 55, 12, 07, 01, 00, 00, 00, 00, 00, 00, 00, 00, 02, 01, 00, 00, 00, 00, 1D]";
@@ -837,9 +823,10 @@ mod gvret {
     #[test]
     fn several_buses() {
         let adapters = adapters();
-        let on = |bus: u8| BusConfig {
-            channel: format!("{}@{bus}", adapters.config().channel),
-            ..adapters.config()
+        let on = |bus: u8| {
+            adapters
+                .config()
+                .with_channel(format!("{}@{bus}", adapters.config().channel))
         };
         let first = adapters.open(adapters.config());
         let second = adapters.open(on(1));
@@ -856,10 +843,7 @@ mod gvret {
         assert!(!adapters.commands().iter().any(|c| c.starts_with('[')));
 
         // Only this bus is set. The other keeps what it has.
-        let _set = adapters.open(BusConfig {
-            bitrate: Some(125_000),
-            ..on(1).with_extra("listen_only", true)
-        });
+        let _set = adapters.open(on(1).with_extra("listen_only", true).with_bitrate(125_000));
         adapters.wait_for_command("[20, A1, 07, C0, 48, E8, 01, E0]");
 
         let err = refused(on(3));
@@ -867,10 +851,7 @@ mod gvret {
         assert!(err.to_string().contains("no bus 3"), "{err}");
         // The third has no settings.
         let _third = adapters.open(on(2));
-        let set = BusConfig {
-            bitrate: Some(125_000),
-            ..on(2)
-        };
+        let set = on(2).with_bitrate(125_000);
         assert_eq!(refused(set).kind(), ErrorKind::Initialization);
     }
 
@@ -885,11 +866,10 @@ mod gvret {
     fn nobody_answers() {
         // It takes connections, but says nothing.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let config = BusConfig {
-            channel: format!("socket://{}", listener.local_addr().unwrap()),
-            ..adapters().config()
-        }
-        .with_extra("timeout", 0.2);
+        let config = adapters()
+            .config()
+            .with_channel(format!("socket://{}", listener.local_addr().unwrap()))
+            .with_extra("timeout", 0.2);
         let err = refused(config);
         assert_eq!(err.kind(), ErrorKind::Initialization);
         assert!(err.to_string().contains("no adapter"), "{err}");
@@ -945,10 +925,7 @@ mod pseudo_terminal {
 
     fn exchange(kind: Kind, interface: &'static str) {
         let adapters = Adapters::new(kind, interface);
-        let config = |channel| BusConfig {
-            channel,
-            ..adapters.config()
-        };
+        let config = |channel| adapters.config().with_channel(channel);
         let bus = adapters.open(config(plug_in(&adapters)));
         let other = adapters.open(adapters.config());
         // Every byte has to get through, also those that mean something to a terminal.

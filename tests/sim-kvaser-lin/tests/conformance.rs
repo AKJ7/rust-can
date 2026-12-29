@@ -53,10 +53,9 @@ impl Adapter {
 impl LinHarness for Adapter {
     fn open(&self, mode: LinMode, own_messages: bool) -> Box<dyn LinBus> {
         let number = self.next.fetch_add(1, Ordering::Relaxed);
-        let config = BusConfig {
-            receive_own_messages: own_messages,
-            ..self.config(&format!("{number}@{mode}"))
-        };
+        let config = self
+            .config(&format!("{number}@{mode}"))
+            .with_receive_own_messages(own_messages);
         lin::open(&config).unwrap()
     }
 }

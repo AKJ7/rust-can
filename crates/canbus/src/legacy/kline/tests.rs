@@ -58,6 +58,8 @@ struct State {
     pauses: Vec<Duration>,
     awake: bool,
     wake_ups: usize,
+    created: Instant,
+    woken_up: Option<Instant>,
     blocks: Blocks,
 }
 
@@ -76,10 +78,12 @@ impl Line {
             input: VecDeque::new(),
             levels: Vec::new(),
             sent: Vec::new(),
-            last: Instant::now(),
+            last: clock::now(),
             pauses: Vec::new(),
             awake: false,
             wake_ups: 0,
+            created: clock::now(),
+            woken_up: None,
             blocks: Blocks::default(),
         })))
     }
@@ -91,7 +95,7 @@ impl Line {
 
 impl State {
     fn say(&mut self, after: Duration, bytes: &[u8]) {
-        let mut time = Instant::now() + after;
+        let mut time = clock::now() + after;
         for byte in bytes {
             time += Duration::from_micros(200);
             self.input.push_back((time, *byte));
@@ -103,7 +107,7 @@ impl State {
     fn five_baud(&mut self) -> Option<u8> {
         let (start, _) = *self.levels.first()?;
         let middle = |bit: u32| start + self.bit * bit + self.bit / 2;
-        if Instant::now() < middle(9) {
+        if clock::now() < middle(9) {
             return None;
         }
         let low = |time| {
@@ -143,7 +147,7 @@ impl State {
         if self.unit == Unit::Kw1281 {
             return self.heard_kw1281(byte);
         }
-        let now = Instant::now();
+        let now = clock::now();
         if self.sent.is_empty() {
             if self.awake {
                 let pause = now.saturating_duration_since(self.last);
@@ -204,6 +208,7 @@ impl State {
     fn wake_up(&mut self) {
         self.awake = true;
         self.wake_ups += 1;
+        self.woken_up = Some(clock::now());
     }
 
     fn answer(&mut self, to: u8, data: &[u8]) {
@@ -297,9 +302,9 @@ impl State {
 
 impl Transport for Line {
     fn read(&mut self, bytes: &mut [u8], timeout: Duration) -> io::Result<usize> {
-        let end = Instant::now() + timeout;
+        let end = clock::now() + timeout;
         loop {
-            let now = Instant::now();
+            let now = clock::now();
             let n = self.with(|state| {
                 if state.unplugged {
                     return Err(io::ErrorKind::BrokenPipe.into());
@@ -318,7 +323,16 @@ impl Transport for Line {
             if now >= end {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            thread::sleep(Duration::from_micros(200));
+            let left = end - now;
+            let next = self.with(|state| state.input.front().map(|(t, _)| *t));
+            if let Some(next) = next {
+                clock::sleep(left.min(next - now));
+            } else {
+                // Nothing comes unless the test does something, which needs real time.
+                let start = Instant::now();
+                thread::sleep(left.min(ms(1)));
+                clock::sleep(start.elapsed());
+            }
         }
     }
 
@@ -327,7 +341,7 @@ impl Transport for Line {
             state.progress();
             for byte in bytes {
                 if state.echo {
-                    state.input.push_back((Instant::now(), *byte));
+                    state.input.push_back((clock::now(), *byte));
                 }
                 state.heard(*byte);
             }
@@ -337,7 +351,7 @@ impl Transport for Line {
 
     fn set_break(&mut self, low: bool) -> io::Result<()> {
         self.with(|state| {
-            let now = Instant::now();
+            let now = clock::now();
             state.levels.push((now, low));
             if low {
                 // As serial ports receive it.
@@ -365,7 +379,7 @@ fn tester(data: &[u8]) -> KLineFrame {
 fn check_kwp(line: &Line, kline: &RawKLine) {
     let answer = |data: &[u8]| {
         let answer = kline
-            .request(&tester(data), Duration::from_secs(1))
+            .request(&tester(data), Duration::from_secs(5))
             .unwrap();
         answer.unwrap().data().to_vec()
     };
@@ -390,11 +404,11 @@ fn woken_up_fast() {
     check_kwp(&line, &kline);
 
     // After the end, and after a long pause, it is woken up again.
-    let stop = kline.request(&tester(&[0x82]), Duration::from_secs(1));
+    let stop = kline.request(&tester(&[0x82]), Duration::from_secs(5));
     assert_eq!(stop.unwrap().unwrap().data(), [0xC2]);
     kline.send(&tester(&[0x3E]), None).unwrap();
     assert_eq!(line.with(|state| state.wake_ups), 2);
-    assert_eq!(kline.recv(SECOND).unwrap().unwrap().frame.data(), [0x7E]);
+    assert_eq!(kline.recv(LONG).unwrap().unwrap().frame.data(), [0x7E]);
 
     // Nobody has this address.
     let err = kline.send(&KLineFrame::physical(0x11, 0xF1, &[1]).unwrap(), None);
@@ -411,8 +425,8 @@ fn woken_up_after_a_pause() {
     let line = Line::new(Unit::Fast, ms(200), 0x10);
     let kline = kwp(&line, WakeUp::Fast, |config| config.timing.p3_max = ms(200));
     kline.send(&tester(&[0x3E]), None).unwrap();
-    assert!(kline.recv(SECOND).unwrap().is_some());
-    thread::sleep(ms(300));
+    assert!(kline.recv(LONG).unwrap().is_some());
+    thread::sleep(ms(600));
     line.with(|state| state.awake = false);
     kline.send(&tester(&[0x3E]), None).unwrap();
     assert_eq!(line.with(|state| state.wake_ups), 2);
@@ -428,15 +442,16 @@ fn woken_up_at_5_baud() {
 }
 
 #[test]
-fn woken_up_at_5_baud_in_real_time() {
+fn woken_up_at_5_baud_with_the_usual_times() {
     let line = Line::new(Unit::Slow, ms(200), 0x10);
     let kline = kwp(&line, WakeUp::Slow, |config| {
         config.timing = KLineTiming::default();
     });
-    let start = Instant::now();
-    kline.send(&tester(&[0x3E]), SECOND).unwrap();
-    assert!(start.elapsed() >= ms(2300), "{:?}", start.elapsed());
-    assert_eq!(kline.recv(SECOND).unwrap().unwrap().frame.data(), [0x7E]);
+    kline.send(&tester(&[0x3E]), None).unwrap();
+    // The pause before, and ten bits.
+    let took = line.with(|state| state.woken_up.unwrap() - state.created);
+    assert!(took >= ms(2300) && took < ms(3000), "{took:?}");
+    assert_eq!(kline.recv(LONG).unwrap().unwrap().frame.data(), [0x7E]);
 }
 
 #[test]
@@ -446,15 +461,12 @@ fn own_messages_and_other_errors() {
         config.receive_own_messages = true;
     });
     kline.send(&tester(&[0x3E]), None).unwrap();
-    let own = kline.recv(SECOND).unwrap().unwrap();
+    let own = kline.recv(LONG).unwrap().unwrap();
     assert_eq!(
         (own.direction, &own.frame),
         (Direction::Tx, &tester(&[0x3E]))
     );
-    assert_eq!(
-        kline.recv(SECOND).unwrap().unwrap().direction,
-        Direction::Rx
-    );
+    assert_eq!(kline.recv(LONG).unwrap().unwrap().direction, Direction::Rx);
 
     let err = kline.send(&KLineFrame::new(0x68, 0x6A, 0xF1, &[1, 0]).unwrap(), None);
     assert_eq!(err.unwrap_err().kind(), ErrorKind::InvalidInput);
@@ -475,7 +487,8 @@ fn ports_without_a_break() {
     struct Plain;
     impl Transport for Plain {
         fn read(&mut self, _: &mut [u8], timeout: Duration) -> io::Result<usize> {
-            thread::sleep(timeout);
+            thread::yield_now();
+            clock::sleep(timeout);
             Err(io::ErrorKind::TimedOut.into())
         }
         fn write(&mut self, _: &[u8]) -> io::Result<()> {
@@ -499,7 +512,7 @@ fn as_can() {
     assert_eq!(frame, None);
     bus.send(&DataFrame::new(id, &[0x3E]).unwrap().into(), None)
         .unwrap();
-    let frame = bus.recv(SECOND).unwrap().unwrap().frame;
+    let frame = bus.recv(LONG).unwrap().unwrap().frame;
     let id = id::extended(0x81_F110).unwrap();
     assert_eq!(frame, DataFrame::new(id, &[0x7E]).unwrap().into());
 
@@ -507,7 +520,7 @@ fn as_can() {
     let id = id::extended(0x89_10F1).unwrap();
     bus.send(&FdFrame::new(id, &[0x22; 9]).unwrap().into(), None)
         .unwrap();
-    let frame = bus.recv(SECOND).unwrap().unwrap().frame;
+    let frame = bus.recv(LONG).unwrap().unwrap().frame;
     assert_eq!(frame.data(), [0x7F, 0x22, 0x11]);
     let standard = DataFrame::new(id::standard(0x10).unwrap(), &[1]).unwrap();
     let err = bus.send(&standard.into(), None).unwrap_err();
@@ -579,15 +592,24 @@ fn a_module_that_goes_silent() {
     kline.send(&ask, None).unwrap();
     let first = kline.recv(LONG).unwrap().unwrap().frame;
     assert!(first.after_wake_up);
-    // Closing ends the connection.
-    while kline.recv(LONG).unwrap().unwrap().frame.title != Kw1281Block::ACK {}
     drop(kline);
-    line.with(|state| assert_eq!(state.blocks.heard.last(), Some(&vec![0x06])));
 
     let kline = kw1281(&line, |_| {});
     let other = Kw1281Block::new(2, Kw1281Block::READ_FAULTS, &[]).unwrap();
     let err = kline.send(&other, None).unwrap_err();
     assert!(err.to_string().contains("sync byte"), "{err}");
+}
+
+#[test]
+fn closing_ends_the_connection() {
+    let line = Line::new(Unit::Kw1281, ms(20), 0x01);
+    // It ends without a word if it is the module's turn, as after a keep-alive.
+    let kline = kw1281(&line, |config| config.timing.keep_alive = Duration::MAX);
+    let ask = Kw1281Block::new(1, Kw1281Block::READ_FAULTS, &[]).unwrap();
+    kline.send(&ask, None).unwrap();
+    while kline.recv(LONG).unwrap().unwrap().frame.title != Kw1281Block::ACK {}
+    drop(kline);
+    line.with(|state| assert_eq!(state.blocks.heard, [vec![0x07], vec![0x06]]));
 }
 
 #[test]

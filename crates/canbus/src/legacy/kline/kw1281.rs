@@ -3,10 +3,10 @@
 //! There is no public specification. This follows what open source programs agree on.
 
 use std::fmt;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use super::cable::{Cable, NAME, SYNC, failed};
+use super::clock;
 use super::raw::BAUD_RATE;
 use crate::legacy::as_can::{CanView, refused, to_frame};
 use crate::legacy::worker::{Driver, Sink, Worker};
@@ -343,8 +343,8 @@ fn with_parity(address: u8) -> u8 {
 impl BlockDriver {
     fn wake_up(&mut self, address: u8) -> Result<Module> {
         let timing = &self.timing;
-        let quiet = self.cable.last_byte.elapsed();
-        thread::sleep(timing.idle_before_init.saturating_sub(quiet));
+        let quiet = clock::since(self.cable.last_byte);
+        clock::sleep(timing.idle_before_init.saturating_sub(quiet));
         self.cable
             .five_baud(with_parity(address), timing.five_baud_bit)?;
         let sync = self.cable.expect("a sync byte", timing.sync_wait)?;
@@ -361,25 +361,25 @@ impl BlockDriver {
                 "{address:02X} doesn't have KW1281: its key bytes are {first:02X} {second:02X}"
             )));
         }
-        thread::sleep(timing.keyword_reply_delay);
+        clock::sleep(timing.keyword_reply_delay);
         self.cable.write(&[!second], Duration::ZERO)?;
         Ok(Module {
             address,
             counter: None,
             turn: Turn::Module(Why::WokenUp),
-            since: Instant::now(),
+            since: clock::now(),
         })
     }
 
     fn put(&mut self, byte: u8) -> Result<()> {
-        thread::sleep(self.timing.byte_delay);
+        clock::sleep(self.timing.byte_delay);
         self.cable.write(&[byte], Duration::ZERO)
     }
 
     fn send_block(&mut self, module: &mut Module, title: u8, data: &[u8]) -> Result<()> {
         let len = u8::try_from(data.len()).unwrap_or(u8::MAX);
         let counter = module.counter.map_or(1, |c| c.wrapping_add(1));
-        thread::sleep(self.timing.inter_block);
+        clock::sleep(self.timing.inter_block);
         for byte in [len.saturating_add(OVERHEAD), counter, title]
             .iter()
             .chain(data)
@@ -393,7 +393,7 @@ impl BlockDriver {
         }
         self.put(BLOCK_END)?;
         module.counter = Some(counter);
-        module.since = Instant::now();
+        module.since = clock::now();
         Ok(())
     }
 
@@ -422,7 +422,7 @@ impl BlockDriver {
             log::debug!("{NAME}: {:02X} counts wrong", module.address);
         }
         module.counter = Some(bytes[0]);
-        module.since = Instant::now();
+        module.since = clock::now();
         Ok((bytes[1], bytes.split_off(2)))
     }
 
@@ -435,7 +435,7 @@ impl BlockDriver {
         out: &Sink<Kw1281Block>,
     ) -> Result<()> {
         let [len] = *self.cable.read(&mut [0], timeout)? else {
-            if module.since.elapsed() > self.timing.block_timeout + self.timing.latency {
+            if clock::since(module.since) > self.timing.block_timeout + self.timing.latency {
                 return Err(failed(format!("{:02X} stopped answering", module.address)));
             }
             return Ok(());
@@ -520,12 +520,12 @@ impl Driver for BlockDriver {
                 let left = self
                     .timing
                     .keep_alive
-                    .saturating_sub(module.since.elapsed());
+                    .saturating_sub(clock::since(module.since));
                 if left.is_zero() {
                     self.send_block(&mut module, Kw1281Block::ACK, &[])?;
                     module.turn = Turn::Module(Why::KeptAlive);
                 } else {
-                    thread::sleep(left.min(LISTEN));
+                    clock::sleep(left.min(LISTEN));
                 }
             }
         }

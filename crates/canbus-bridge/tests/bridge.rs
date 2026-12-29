@@ -1,4 +1,7 @@
 //! Drivers that run in the bridge: the simulated ones.
+//!
+//! On Windows, a bridge has to be a 32-bit program, and so do these tests.
+#![cfg(any(not(windows), target_arch = "x86"))]
 
 use std::fs;
 use std::time::Duration;
@@ -18,11 +21,9 @@ fn frame(raw: u32, data: &[u8]) -> Frame {
 
 /// Each bus has a bridge of its own, and with it a cable of its own.
 fn j2534(library: &PrivateLibrary, program: &str) -> BusConfig {
-    BusConfig {
-        receive_own_messages: true,
-        ..BusConfig::new("j2534", library.path().to_str().unwrap())
-    }
-    .with_extra("bridge", program)
+    BusConfig::new("j2534", library.path().to_str().unwrap())
+        .with_receive_own_messages(true)
+        .with_extra("bridge", program)
 }
 
 fn talks_to_j2534(program: &str) {
@@ -40,10 +41,7 @@ fn talks_to_j2534(program: &str) {
     assert!(bus.recv(short).unwrap().is_none());
     bus.close().unwrap();
 
-    let wrong = BusConfig {
-        bitrate: Some(1234),
-        ..config
-    };
+    let wrong = config.with_bitrate(1234);
     let err = open(wrong).err().unwrap();
     assert_eq!(err.kind(), ErrorKind::Initialization);
     assert!(
@@ -86,21 +84,16 @@ fn rp1210_drivers() {
     let ini = "[VendorInformation]\nName=Sim\nDevices=1\nProtocols=1\n\
                [ProtocolInformation1]\nProtocolString=CAN\n";
     fs::write(directory.join("SIM32.INI"), ini).unwrap();
-    let config = BusConfig {
-        receive_own_messages: true,
-        ..BusConfig::new("rp1210", "SIM32:1")
-    }
-    .with_extra("directory", directory.to_str().unwrap())
-    .with_extra("library", library.path().to_str().unwrap())
-    .with_extra("bridge", PROGRAM);
+    let config = BusConfig::new("rp1210", "SIM32:1")
+        .with_receive_own_messages(true)
+        .with_extra("directory", directory.to_str().unwrap())
+        .with_extra("library", library.path().to_str().unwrap())
+        .with_extra("bridge", PROGRAM);
     let bus = open(config.clone()).unwrap();
     let sent = frame(0x18FE_F100, &[1, 2, 3]);
     bus.send(&sent, LONG).unwrap();
     assert_eq!(bus.recv(LONG).unwrap().unwrap().frame, sent);
-    let wrong = BusConfig {
-        bitrate: Some(83_333),
-        ..config
-    };
+    let wrong = config.with_bitrate(83_333);
     let err = open(wrong).err().unwrap();
     assert!(err.message().contains("Invalid protocol"), "{err}");
 }
@@ -110,10 +103,7 @@ struct Bridged(PrivateLibrary);
 
 impl Harness for Bridged {
     fn open(&self, receive_own_messages: bool) -> Box<dyn Bus> {
-        let config = BusConfig {
-            receive_own_messages,
-            ..j2534(&self.0, PROGRAM)
-        };
+        let config = j2534(&self.0, PROGRAM).with_receive_own_messages(receive_own_messages);
         open(config).unwrap()
     }
 }
