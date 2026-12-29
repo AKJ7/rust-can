@@ -1,0 +1,36 @@
+[package]
+name = "rust-can-j1939"
+description = "SAE J1939 for the rust-can crate: parameter groups, transport protocol and address claiming"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["can", "can-bus", "canfd", "automotive", "j1939"]
+categories = ["network-programming", "no-std"]
+readme = "README.md"
+
+[lib]
+name = "canbus_j1939"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["std"]
+# J1939, which runs a node on a bus with a thread
+std = ["canbus-core/std"]
+
+[dependencies]
+canbus-core.workspace = true
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["virtual", "socketcan"] }
+proptest.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+socketcan.workspace = true
+
+[lints]
+workspace = true

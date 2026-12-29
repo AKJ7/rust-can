@@ -26,6 +26,7 @@ In code, the crate is called `canbus`.
 - **`rust-can-io`** reads and writes log files: BLF, MF4, ASC, candump, TRC, CSV and
   python-can's SQLite databases.
 - **`rust-can-isotp`** has ISO-TP, for messages longer than a frame, as in UDS and OBD-II.
+- **`rust-can-j1939`** has SAE J1939, the protocol of trucks, buses and farm machines.
 - **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
 - **`rust-can-bridge32`** runs 32-bit J2534 and RP1210 drivers for 64-bit programs.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
@@ -74,6 +75,20 @@ let address = Address::normal(id::standard(0x7E0)?, id::standard(0x7E8)?);
 let mut ecu = IsoTp::new(bus, address, Config::default())?;
 ecu.send(&[0x22, 0xF1, 0x90])?;
 let answer = ecu.recv(Some(Duration::from_secs(1)))?;
+```
+
+## J1939
+
+`rust-can-j1939` claims an address, and sends and receives messages of up to 1785 bytes. A
+thread answers the other nodes:
+
+```rust
+use canbus_j1939::{Config, J1939, J1939Message, Name, Pgn};
+
+let config = Config { address: Some(0x80), ..Config::default() };
+let node = J1939::open(bus, Name::from_raw(0x8000_0000_0000_1234), config)?;
+node.send(&J1939Message::new(Pgn::new(0xEF00)?, [7; 100]).with_destination(0x90))?;
+let msg = node.recv(Some(Duration::from_secs(1)))?;
 ```
 
 ## Finding adapters

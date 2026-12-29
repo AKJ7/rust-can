@@ -8,6 +8,9 @@ version may break existing code. All crates share their version.
 - **ISO-TP:** the new crate `rust-can-isotp` has ISO 15765-2, on classic CAN and CAN FD, with
   normal, extended and mixed addressing. `IsoTp` sends and receives on a bus, blocking, and
   `Link` is the protocol alone, also for `no_std`. Tested against Linux's own.
+- **J1939:** the new crate `rust-can-j1939` has address claiming and the transport protocol, for
+  messages of up to 1785 bytes. `J1939` is a node on a bus, with a thread that answers the
+  others, and `Node` is the protocol alone, also for `no_std`. Tested against Linux's own.
 
 ## 0.4.0 (2026-12-29)
 

@@ -26,6 +26,7 @@
 //! - [`Periodic`] sends frames at a fixed period.
 //! - The crate `rust-can-io` reads and writes log files. Its writers are listeners.
 //! - The crate `rust-can-isotp` has ISO-TP, for messages longer than a frame.
+//! - The crate `rust-can-j1939` has SAE J1939, the protocol of trucks.
 //!
 //! # Features
 //!

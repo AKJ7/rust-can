@@ -1,5 +1,5 @@
 #!/bin/sh
-# Checks that rust-can, rust-can-io and rust-can-isotp build without warnings with each feature alone, with none, and in
+# Checks that rust-can, rust-can-io, rust-can-isotp and rust-can-j1939 build without warnings with each feature alone, with none, and in
 # the combinations that share code.
 set -eu
 cd "$(dirname "$0")/.."
@@ -22,6 +22,8 @@ for features in "" gz blf mf4 sqlite; do
     cargo check --quiet --locked -p rust-can-io --no-default-features --features "$features" "$@"
 done
 for features in "" std; do
-    echo "rust-can-isotp features: ${features:-none}"
-    cargo check --quiet --locked -p rust-can-isotp --no-default-features --features "$features" "$@"
+    for crate in rust-can-isotp rust-can-j1939; do
+        echo "$crate features: ${features:-none}"
+        cargo check --quiet --locked -p "$crate" --no-default-features --features "$features" "$@"
+    done
 done
