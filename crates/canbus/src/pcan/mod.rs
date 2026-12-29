@@ -2,7 +2,7 @@
 //!
 //! The library comes with PEAK's driver on Windows, and separately for Linux. On macOS,
 //! `MacCAN`'s PCBUSB library takes its place. On Linux it needs PEAK's own driver: with the
-//! kernel's, the adapter is a network interface for [`socketcan`](crate::socketcan).
+//! kernel's, the adapter is a network interface for `canbus::socketcan`.
 //!
 //! Opened through [`open`](crate::open), the interface name is `pcan`. The channel is
 //! PEAK's name for it, such as `PCAN_USBBUS1` (the default), or its number. These options

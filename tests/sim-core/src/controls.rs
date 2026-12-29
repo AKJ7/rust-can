@@ -31,6 +31,7 @@ impl Controls {
     }
 
     /// Whether this attempt to send is to fail.
+    #[allow(deprecated)] // its new name, `try_update`, is not in Rust 1.85
     pub fn tx_full(&self) -> bool {
         self.tx_full
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))

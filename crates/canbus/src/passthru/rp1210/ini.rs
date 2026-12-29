@@ -144,6 +144,6 @@ mod tests {
         };
         assert_eq!(acme, Some(expected));
         assert_eq!(none, None);
-        assert!(installed(Path::new("/no/such/directory")).is_empty());
+        assert_eq!(installed(Path::new("/no/such/directory")), [""; 0]);
     }
 }

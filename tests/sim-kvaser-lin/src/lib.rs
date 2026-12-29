@@ -272,6 +272,7 @@ pub unsafe extern "system" fn linReadMessageWait(
             len.write(c_uint::try_from(bytes.len()).unwrap());
             flags.write(set);
             if !info.is_null() {
+                #[allow(clippy::useless_conversion)] // not where `unsigned long` has 64 bits
                 info.write(time.into());
             }
         }

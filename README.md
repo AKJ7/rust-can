@@ -6,7 +6,7 @@ Controller Area Network for Rust: one API over every CAN adapter, in the spirit 
 
 ```toml
 [dependencies]
-rust-can = { git = "https://github.com/AKJ7/rust-can", tag = "v0.3.0" }
+rust-can = { git = "https://github.com/AKJ7/rust-can", tag = "v0.4.0" }
 ```
 
 ```rust

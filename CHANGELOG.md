@@ -3,9 +3,12 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor
 version may break existing code. All crates share their version.
 
-## Unreleased
+## 0.4.0 (2026-12-29)
 
-Nothing here has been tested on a real adapter or with a vendor's driver.
+LIN, CAN XL, pass-thru devices, the adapters of twelve more vendors, vehicle buses from
+before CAN, and a Python package. As before, nothing has been tested on a real adapter or
+with a vendor's driver; the README says what each backend was tested against. Code for 0.3.0
+should work unchanged.
 
 - **Pass-thru devices:** two backends for vehicle diagnostic adapters, through the driver
   that comes with them. Windows only.
@@ -58,6 +61,9 @@ Nothing here has been tested on a real adapter or with a vendor's driver.
 - `can` has the new backends.
 - Functions in `vendor_library!` can have a `cfg`.
 - Fixed: TRC files with a message more than 213 days after the start couldn't be read.
+
+Requires Rust 1.85, and a C compiler for the `tls` and `sqlite` features and `rust-can-cli`.
+The Python package needs Python 3.10 and python-can 4.6.
 
 ## 0.3.0 (2026-12-28)
 

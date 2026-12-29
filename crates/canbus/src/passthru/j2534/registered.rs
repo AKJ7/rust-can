@@ -229,7 +229,7 @@ mod tests {
 
         assert_eq!(find(&devices, slash), devices[..1]);
         assert_eq!(find(&devices, "both").len(), 2);
-        assert!(find(&devices, "nothing").is_empty());
+        assert_eq!(find(&devices, "nothing"), []);
         let path = find(&devices, r"C:\drivers\x.dll");
         assert_eq!(path[0].name, "x.dll");
     }
