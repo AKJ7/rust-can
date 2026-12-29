@@ -1,1 +1,1 @@
-doc-valid-idents = ["CANlib", "OBDLink", ".."]
+doc-valid-idents = ["CANlib", "OBDLink", "CANopen", "CiA", "VISIBLE_STRING", ".."]

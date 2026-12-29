@@ -27,6 +27,8 @@ In code, the crate is called `canbus`.
   python-can's SQLite databases.
 - **`rust-can-isotp`** has ISO-TP, for messages longer than a frame, as in UDS and OBD-II.
 - **`rust-can-j1939`** has SAE J1939, the protocol of trucks, buses and farm machines.
+- **`rust-can-canopen`** has CANopen, the protocol of machines and drives, for devices and
+  masters.
 - **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
 - **`rust-can-bridge32`** runs 32-bit J2534 and RP1210 drivers for 64-bit programs.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
@@ -89,6 +91,23 @@ let config = Config { address: Some(0x80), ..Config::default() };
 let node = J1939::open(bus, Name::from_raw(0x8000_0000_0000_1234), config)?;
 node.send(&J1939Message::new(Pgn::new(0xEF00)?, [7; 100]).with_destination(0x90))?;
 let msg = node.recv(Some(Duration::from_secs(1)))?;
+```
+
+## CANopen
+
+`rust-can-canopen` reads and writes the objects of other nodes, sets up and receives their
+PDOs, watches their states, and gives them node-IDs. It can also be a device itself, with
+objects from an EDS file:
+
+```rust
+use canbus_canopen::{Network, NmtCommand, NodeId};
+
+let network = Network::open(bus)?;
+let drive = network.node(NodeId::new(5)?);
+let device_type: u32 = drive.read(0x1000, 0)?;
+drive.write(0x1017, 0, &500_u16)?; // a heartbeat every 500 ms
+drive.command(NmtCommand::Start);
+let event = network.recv_event(Some(Duration::from_secs(1)))?;
 ```
 
 ## Finding adapters

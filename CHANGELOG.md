@@ -11,6 +11,10 @@ version may break existing code. All crates share their version.
 - **J1939:** the new crate `rust-can-j1939` has address claiming and the transport protocol, for
   messages of up to 1785 bytes. `J1939` is a node on a bus, with a thread that answers the
   others, and `Node` is the protocol alone, also for `no_std`. Tested against Linux's own.
+- **CANopen:** the new crate `rust-can-canopen` has devices and masters as in CiA 301, LSS
+  (CiA 305), and EDS and DCF files (CiA 306). `Network` runs them on a bus, with a thread, and
+  `Node` and `Master` are the protocol alone, also for `no_std`. Tested against the Python
+  package `canopen`, and block transfer and LSS also against CANopenNode.
 
 ## 0.4.0 (2026-12-29)
 

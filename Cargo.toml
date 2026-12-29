@@ -4,6 +4,7 @@ members = [
     "crates/canbus-core",
     "crates/canbus",
     "crates/canbus-bridge",
+    "crates/canbus-canopen",
     "crates/canbus-cli",
     "crates/canbus-io",
     "crates/canbus-isotp",
@@ -45,8 +46,9 @@ repository = "https://github.com/AKJ7/rust-can"
 
 [workspace.dependencies]
 # The crates are published as rust-can, rust-can-core, rust-can-io, rust-can-isotp,
-# rust-can-j1939 and rust-can-cli; the names canbus and canbus-core belong to another project on crates.io. In code they are canbus, canbus_core,
-# canbus_io, canbus_isotp and canbus_j1939.
+# rust-can-j1939, rust-can-canopen and rust-can-cli; the names canbus and canbus-core belong to
+# another project on crates.io. In code they are canbus, canbus_core, canbus_io, canbus_isotp,
+# canbus_j1939 and canbus_canopen.
 canbus = { package = "rust-can", path = "crates/canbus", version = "0.4.0", default-features = false }
 canbus-core = { package = "rust-can-core", path = "crates/canbus-core", version = "0.4.0", default-features = false }
 canbus-io = { package = "rust-can-io", path = "crates/canbus-io", version = "0.4.0", default-features = false }
