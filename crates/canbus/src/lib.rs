@@ -25,6 +25,7 @@
 //! - [`Notifier`] receives from buses and passes every message to several [`Listener`]s.
 //! - [`Periodic`] sends frames at a fixed period.
 //! - The crate `rust-can-io` reads and writes log files. Its writers are listeners.
+//! - The crate `rust-can-isotp` has ISO-TP, for messages longer than a frame.
 //!
 //! # Features
 //!

@@ -1,0 +1,105 @@
+//! [`Config`]: the protocol's parameters.
+
+use core::time::Duration;
+
+use canbus_core::{Error, ErrorKind, Protocol, Result, frame};
+
+/// Which frames to send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Format {
+    /// Classic CAN frames of up to 8 bytes. CAN FD frames are ignored.
+    #[default]
+    Classic,
+    /// CAN FD frames. Classic frames are received too.
+    Fd {
+        /// The longest frame to send (`TX_DL`): 8, 12, 16, 20, 24, 32, 48 or 64 bytes.
+        max_len: usize,
+        /// Whether to send the data with the data bitrate.
+        brs: bool,
+    },
+}
+
+/// The parameters of a connection. The default suits most control units.
+///
+/// ```
+/// use canbus_isotp::{Config, Format};
+///
+/// let config = Config {
+///     format: Format::Fd { max_len: 64, brs: true },
+///     ..Config::default()
+/// };
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    /// Which frames to send: classic by default.
+    pub format: Format,
+    /// Fills frames to 8 bytes with this, `0xCC` by default. Many control units ignore
+    /// shorter frames. With `None`, frames are as short as they can be. Longer CAN FD
+    /// frames have to be filled to a valid length in any case, with `0xCC` then.
+    pub padding: Option<u8>,
+    /// How many frames the other side may send before it has to wait for permission to go
+    /// on (`BS`). 0, the default, is all of them.
+    pub block_size: u8,
+    /// How long the other side has to wait between frames (`STmin`), up to 127 ms. 0 by
+    /// default. The protocol has steps of 100 µs up to 900 µs and of 1 ms from there;
+    /// others are rounded up.
+    pub separation_time: Duration,
+    /// The longest message to receive. Longer ones are refused, which the sender is told.
+    /// 4095 bytes by default, which was the limit before the 2016 edition of the standard.
+    pub max_receive_len: usize,
+    /// How long to wait for the bus to accept a frame (`N_As`, `N_Ar`): 1 s by default.
+    /// [`Link`](crate::Link) has no bus and doesn't use it.
+    pub send_timeout: Duration,
+    /// How long to wait for the other side's permission to go on (`N_Bs`): 1 s by default.
+    pub flow_control_timeout: Duration,
+    /// How long to wait for the next frame of a message (`N_Cr`): 1 s by default.
+    pub consecutive_frame_timeout: Duration,
+    /// How many times in a row the other side may ask to wait longer (`N_WFTmax`): 10 by
+    /// default.
+    pub max_waits: u32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            format: Format::Classic,
+            padding: Some(0xCC),
+            block_size: 0,
+            separation_time: Duration::ZERO,
+            max_receive_len: 4095,
+            send_timeout: Duration::from_secs(1),
+            flow_control_timeout: Duration::from_secs(1),
+            consecutive_frame_timeout: Duration::from_secs(1),
+            max_waits: 10,
+        }
+    }
+}
+
+impl Config {
+    /// The longest frame to send.
+    pub(crate) fn tx_dl(&self) -> usize {
+        match self.format {
+            Format::Classic => 8,
+            Format::Fd { max_len, .. } => max_len,
+        }
+    }
+
+    /// The protocol a bus needs for this.
+    pub(crate) fn protocol(&self) -> Protocol {
+        match self.format {
+            Format::Classic => Protocol::Classic,
+            Format::Fd { .. } => Protocol::Fd,
+        }
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        let invalid = |why| Err(Error::new(ErrorKind::InvalidInput, why));
+        if self.tx_dl() < 8 || frame::len_to_dlc(self.tx_dl()).is_none() {
+            return invalid("the longest frame must have 8, 12, 16, 20, 24, 32, 48 or 64 bytes");
+        }
+        if self.separation_time > Duration::from_millis(127) {
+            return invalid("the separation time must be at most 127 ms");
+        }
+        Ok(())
+    }
+}

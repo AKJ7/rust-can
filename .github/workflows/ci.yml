@@ -154,6 +154,10 @@ jobs:
             sudo apt-get install -y "linux-modules-extra-$(uname -r)"
             sudo modprobe vcan
           }
+      - name: Set up the kernel's ISO-TP
+        run: |
+          sudo modprobe can-isotp
+          sudo apt-get update && sudo apt-get install -y can-utils
       - name: Build socketcand
         run: |
           git init -q socketcand && cd socketcand
@@ -172,6 +176,7 @@ jobs:
           tools/test-vcan.sh socketcan | tee status/socketcan.simulated.log
           tools/test-vcan.sh socketcand | tee status/socketcand.simulated.log
           tools/test-vcan.sh cli
+          tools/test-vcan.sh isotp
       - uses: actions/upload-artifact@v4
         with:
           name: status-vcan

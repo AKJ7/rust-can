@@ -3,26 +3,36 @@
 # their own. Needs the vcan kernel module (sudo modprobe vcan), but not root, unless the
 # system forbids unprivileged user namespaces; then run it as root.
 #
-# Usage: tools/test-vcan.sh [socketcan|socketcand|cli] [test arguments]
+# Usage: tools/test-vcan.sh [socketcan|socketcand|cli|isotp] [test arguments]
 #
 # The real socketcand is tested too, if it is in PATH or CANBUS_TEST_SOCKETCAND names it.
+# ISO-TP is tested against the kernel's, with can-utils and the can-isotp module.
 set -eu
 cd "$(dirname "$0")/.."
 
 # Built outside, where there is a network.
 cargo test -p rust-can --no-run
 cargo test -p rust-can-cli --test vcan --no-run
+cargo test -p rust-can-isotp --test kernel --no-run
 
 library="-p rust-can --test socketcan --test socketcand"
 cli="-p rust-can-cli --test vcan"
+isotp="-p rust-can-isotp --test kernel"
 case "${1:-}" in
     socketcan | socketcand)
         library="-p rust-can --test $1"
         cli=
+        isotp=
         shift
         ;;
     cli)
         library=
+        isotp=
+        shift
+        ;;
+    isotp)
+        library=
+        cli=
         shift
         ;;
 esac
@@ -38,11 +48,13 @@ if [ "$(id -u)" = 0 ]; then
 else
     unshare="unshare --net --map-root-user"
 fi
-export library cli
+export library cli isotp
 exec $unshare sh -euc '
     ip link set lo up
     # shellcheck disable=SC2086 # several words each
     if [ -n "$library" ]; then cargo test --offline $library "$@"; fi
     # shellcheck disable=SC2086
     if [ -n "$cli" ]; then cargo test --offline $cli "$@"; fi
+    # shellcheck disable=SC2086
+    if [ -n "$isotp" ]; then cargo test --offline $isotp "$@"; fi
 ' sh "$@"

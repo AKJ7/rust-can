@@ -25,6 +25,7 @@ In code, the crate is called `canbus`.
   files. With the `tokio` feature, every bus is also async.
 - **`rust-can-io`** reads and writes log files: BLF, MF4, ASC, candump, TRC, CSV and
   python-can's SQLite databases.
+- **`rust-can-isotp`** has ISO-TP, for messages longer than a frame, as in UDS and OBD-II.
 - **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
 - **`rust-can-bridge32`** runs 32-bit J2534 and RP1210 drivers for 64-bit programs.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
@@ -60,6 +61,20 @@ can logconvert drive.blf drive.asc
 ```
 
 [Its README](crates/canbus-cli/README.md) has the rest.
+
+## ISO-TP
+
+`rust-can-isotp` sends and receives messages longer than a CAN frame (ISO 15765-2), on
+classic CAN and CAN FD:
+
+```rust
+use canbus_isotp::{Address, Config, IsoTp};
+
+let address = Address::normal(id::standard(0x7E0)?, id::standard(0x7E8)?);
+let mut ecu = IsoTp::new(bus, address, Config::default())?;
+ecu.send(&[0x22, 0xF1, 0x90])?;
+let answer = ecu.recv(Some(Duration::from_secs(1)))?;
+```
 
 ## Finding adapters
 
@@ -195,7 +210,7 @@ with a simulated library to test against.
 
 ```sh
 cargo test --workspace --all-features
-tools/test-vcan.sh        # SocketCAN and socketcand; Linux with the vcan module
+tools/test-vcan.sh        # SocketCAN, socketcand and ISO-TP; Linux with the vcan module
 tools/check-features.sh   # every feature builds alone
 tools/check_logs.py check # log files, against python-can (pip install python-can asammdf)
 cd python && maturin develop && pytest    # the Python package; see its README

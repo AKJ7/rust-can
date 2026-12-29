@@ -3,6 +3,12 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor
 version may break existing code. All crates share their version.
 
+## Unreleased
+
+- **ISO-TP:** the new crate `rust-can-isotp` has ISO 15765-2, on classic CAN and CAN FD, with
+  normal, extended and mixed addressing. `IsoTp` sends and receives on a bus, blocking, and
+  `Link` is the protocol alone, also for `no_std`. Tested against Linux's own.
+
 ## 0.4.0 (2026-12-29)
 
 LIN, CAN XL, pass-thru devices, the adapters of twelve more vendors, vehicle buses from

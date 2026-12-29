@@ -1,0 +1,36 @@
+[package]
+name = "rust-can-isotp"
+description = "ISO-TP (ISO 15765-2) for the rust-can crate: messages longer than a CAN frame"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["can", "can-bus", "canfd", "automotive", "isotp"]
+categories = ["network-programming", "no-std"]
+readme = "README.md"
+
+[lib]
+name = "canbus_isotp"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["std"]
+# IsoTp, which runs the protocol on a bus
+std = ["canbus-core/std"]
+
+[dependencies]
+canbus-core.workspace = true
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["virtual", "socketcan"] }
+proptest.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+socketcan.workspace = true
+
+[lints]
+workspace = true

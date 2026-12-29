@@ -1249,6 +1249,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-can-isotp"
+version = "0.4.0"
+dependencies = [
+ "proptest",
+ "rust-can",
+ "rust-can-core",
+ "socketcan",
+]
+
+[[package]]
 name = "rustix"
 version = "0.38.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
