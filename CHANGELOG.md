@@ -19,6 +19,13 @@ version may break existing code. All crates share their version.
   session alive, requests to several control units at once, flashing with Intel HEX and S-record
   files, and a simulated control unit. The messages and `Exchange`, the protocol alone, also work
   for `no_std`. Tested against `udsoncan` and the simulated control unit of CANExplorer.
+- **Signal databases:** the new crate `rust-can-db` decodes and encodes messages by DBC, ARXML
+  (AUTOSAR 3 and 4), KCD, SYM and DBF files, and writes DBC files. It has multiplexing on several
+  levels, container frames, J1939 parameter groups, and a lenient mode for files with mistakes.
+  `SignalRef::decode_batch` takes a signal out of a whole `FrameBatch`, and `Restbus` sends the
+  messages of nodes that aren't there. Tested against `cantools`.
+- **`can decode`** shows the values in a log file or on a bus. `can viewer --database` shows them
+  live, and `can logconvert --database` writes them to a CSV file.
 - **Python without python-can:** `rust_can` now has its own `Message`, `Bus`, `Notifier`,
   `BitTiming`, readers, writers and exceptions, with python-can's names, and python-can is
   optional. New are `recv_batch` with numpy columns, periodic messages that don't need the GIL,

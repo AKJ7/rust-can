@@ -26,6 +26,7 @@ canbus = { workspace = true, features = [
     "udp_multicast", "canexplorer_remote", "tls", "panda_udp",
     "elm327", "elm327_kline", "elm327_vpw", "j1708", "kline_raw",
 ] }
+canbus-db.workspace = true
 canbus-io = { workspace = true, features = ["blf", "gz", "mf4", "sqlite"] }
 chrono.workspace = true
 clap.workspace = true

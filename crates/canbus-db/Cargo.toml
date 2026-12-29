@@ -1,0 +1,41 @@
+[package]
+name = "rust-can-db"
+description = "Signal databases for the rust-can crate: DBC, ARXML, KCD, SYM and DBF"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["can", "dbc", "arxml", "automotive", "signals"]
+categories = ["parser-implementations", "encoding"]
+readme = "README.md"
+
+[lib]
+name = "canbus_db"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = []
+# Restbus, which sends the messages of a database on a bus
+restbus = ["dep:canbus"]
+
+[dependencies]
+canbus = { workspace = true, optional = true }
+canbus-core = { workspace = true, features = ["std"] }
+canbus-j1939.workspace = true
+encoding_rs.workspace = true
+roxmltree.workspace = true
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["virtual"] }
+proptest.workspace = true
+
+[[test]]
+name = "restbus"
+required-features = ["restbus"]
+
+[lints]
+workspace = true

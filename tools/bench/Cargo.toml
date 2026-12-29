@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 canbus = { workspace = true, features = ["virtual", "socketcan"] }
+canbus-db.workspace = true
 canbus-io = { workspace = true, features = ["blf", "mf4", "sqlite"] }
 
 [lints]

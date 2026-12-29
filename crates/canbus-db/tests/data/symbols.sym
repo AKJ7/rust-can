@@ -1,0 +1,60 @@
+FormatVersion=6.0 // Do not edit this line!
+Title="Symbols"
+
+{ENUMS}
+Enum=Gear(0="Neutral", 1="First, forward", 2="Second",
+  7="Not available")
+
+{SIGNALS}
+Sig=EngineSpeed unsigned 16 /u:rpm /f:0.25 /max:8000 // Of the crankshaft
+Sig=GearPosition unsigned 4 /e:Gear
+Sig=OilPressure unsigned 12 -m /u:kPa /f:0.5 /o:-100
+Sig=Torque signed 16 /u:"N m" /f:0.1 /min:-100 /max:100
+Sig=Ratio float
+Sig=Precise double -m
+
+{SENDRECEIVE}
+
+[EngineData]
+ID=100h // Engine status
+Len=8
+CycleTime=10
+Sig=EngineSpeed 0
+Sig=GearPosition 16
+Sig=OilPressure 32
+Sig=Torque 48
+
+[Diagnosis]
+ID=200h
+Len=8
+Mux=Page0 0,8 0
+Var=Voltage unsigned 8,16 /u:V /f:0.001
+
+[Diagnosis]
+Len=8
+Mux=Page1 0,8 1Ah
+Var=Hours unsigned 8,32 /u:h
+Var=Active bit 40,1
+
+{SEND}
+
+[VehicleSpeed]
+ID=18FEF1FEh
+Type=Extended
+Len=8
+Var=WheelSpeed unsigned 8,16 /u:km/h /f:0.00390625
+
+{RECEIVE}
+
+["Large frame"]
+ID=300h
+Type=FDStandard
+Len=12
+Sig=Ratio 0
+Sig=Precise 32
+
+[Several]
+ID=400h-402h
+Len=2
+Var=Letter char 0,8
+Var="Big one" unsigned 8,8 -m

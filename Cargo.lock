@@ -96,6 +96,7 @@ name = "bench"
 version = "0.5.0"
 dependencies = [
  "rust-can",
+ "rust-can-db",
  "rust-can-io",
 ]
 
@@ -435,6 +436,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e9d2e857f87ac832df68fa498d18ddc679175cf3d2e4aa893988e5601baf9438"
 dependencies = [
  "nb",
+]
+
+[[package]]
+name = "encoding_rs"
+version = "0.8.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75030f3c4f45dafd7586dd6780965a8c7e8e285a5ecb86713e63a79c5b2766f3"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]
@@ -1172,6 +1182,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "rusqlite"
 version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1239,6 +1258,7 @@ dependencies = [
  "log",
  "ratatui",
  "rust-can",
+ "rust-can-db",
  "rust-can-io",
  "serde_json",
  "socketcan",
@@ -1251,6 +1271,18 @@ dependencies = [
  "bitflags 2.13.2",
  "embedded-can",
  "proptest",
+]
+
+[[package]]
+name = "rust-can-db"
+version = "0.5.0"
+dependencies = [
+ "encoding_rs",
+ "proptest",
+ "roxmltree",
+ "rust-can",
+ "rust-can-core",
+ "rust-can-j1939",
 ]
 
 [[package]]

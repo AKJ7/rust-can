@@ -4,6 +4,8 @@
 
 mod bridge;
 mod bus_args;
+mod database;
+mod decode;
 mod detect;
 mod hwtest;
 mod logconvert;
@@ -43,7 +45,9 @@ enum Command {
     Player(player::Args),
     /// Show what a bus receives as a live table
     Viewer(viewer::Args),
-    /// Convert a log file to another format
+    /// Show the values in messages by a database, from a log file or a bus
+    Decode(decode::Args),
+    /// Convert a log file to another format, or its values to a table
     Logconvert(logconvert::Args),
     /// Connect two buses, so that each gets the other's messages
     Bridge(bridge::Args),
@@ -78,7 +82,8 @@ fn run(cli: Cli, env: &Env) -> Result<()> {
         Command::Logger(args) => logger::run(&args, env),
         Command::Player(args) => player::run(&args, show, env),
         Command::Viewer(args) => viewer::run(&args, env),
-        Command::Logconvert(args) => logconvert::run(&args),
+        Command::Decode(args) => decode::run(&args, env),
+        Command::Logconvert(args) => logconvert::run(&args, env),
         Command::Bridge(args) => bridge::run(&args, env),
         Command::Send(args) => send::run(&args),
         Command::Detect(args) => {

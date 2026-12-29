@@ -11,6 +11,7 @@ use super::model::{Model, Row};
 use crate::output::count;
 
 const KEYS: &str = "q quit  space pause  t table/list  s sort  c clear  ↑↓ scroll";
+const DATABASE_KEYS: &str = "  d values/bytes  ←→ move";
 
 pub(super) fn draw(frame: &mut ratatui::Frame<'_>, model: &Model, now: Instant) {
     let [title, header, body, footer] = Layout::vertical([
@@ -50,13 +51,17 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, model: &Model, now: Instant) 
         let rows = model.visible_rows(height);
         (
             columns,
-            rows.iter().map(|row| table_line(row, now)).collect(),
+            rows.iter().map(|row| table_line(model, row, now)).collect(),
         )
     };
     let columns = format!("{columns:<width$}", width = usize::from(header.width));
     frame.render_widget(Line::styled(columns, heading), header);
     frame.render_widget(ratatui::text::Text::from(lines), body);
-    frame.render_widget(Line::from(KEYS).dim(), footer);
+    let mut keys = Line::from(KEYS).dim();
+    if model.db.is_some() {
+        keys.push_span(DATABASE_KEYS);
+    }
+    frame.render_widget(keys, footer);
 }
 
 fn id(frame: &Frame) -> String {
@@ -100,7 +105,7 @@ fn data(frame: &Frame) -> String {
     bytes.join(" ")
 }
 
-fn table_line(row: &Row, now: Instant) -> Line<'static> {
+fn table_line(model: &Model, row: &Row, now: Instant) -> Line<'static> {
     let msg = &row.last;
     let period = row
         .period
@@ -116,6 +121,8 @@ fn table_line(row: &Row, now: Instant) -> Line<'static> {
     ))];
     if matches!(msg.frame, Frame::Error(_)) {
         spans.push(data(&msg.frame).red());
+    } else if let Some(values) = model.decoded(&msg.frame) {
+        spans.push(values.into());
     } else {
         for (i, byte) in msg.frame.data().iter().enumerate() {
             let text = format!("{byte:02X}");
@@ -141,6 +148,8 @@ fn trace_line(model: &Model, msg: &Message) -> Line<'static> {
         id(&msg.frame),
         kind(msg),
         len(&msg.frame),
-        data(&msg.frame)
+        model
+            .decoded(&msg.frame)
+            .unwrap_or_else(|| data(&msg.frame))
     ))
 }

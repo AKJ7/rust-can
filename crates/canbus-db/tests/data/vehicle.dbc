@@ -1,0 +1,122 @@
+VERSION "1.4"
+
+
+NS_ :
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	SG_MUL_VAL_
+
+BS_:
+
+BU_: Engine Gateway Dashboard Workshop
+VAL_TABLE_ OnOff 1 "On" 0 "Off" ;
+
+
+BO_ 256 EngineData: 8 Engine
+ SG_ EngineSpeed : 0|16@1+ (0.25,0) [0|16383.75] "rpm" Gateway,Dashboard
+ SG_ Torque : 16|12@1- (0.5,-100) [-1124|923.5] "Nm" Gateway
+ SG_ Temperature : 39|10@0+ (0.1,-40) [-40|62.3] "°C" Dashboard
+ SG_ Gear : 45|3@0+ (1,0) [0|5] "" Dashboard
+ SG_ Load : 52|9@0- (0.5,0) [-128|127.5] "%" Dashboard
+
+BO_ 257 Counted: 3 Engine
+ SG_ Checksum : 0|8@1+ (1,0) [0|255] "" Gateway
+ SG_ Counter : 8|4@1+ (1,0) [0|14] "" Gateway
+ SG_ Value : 12|12@1+ (1,0) [0|4095] ""  Gateway
+
+BO_ 512 Multiplexed: 8 Gateway
+ SG_ Mux M : 0|8@1+ (1,0) [0|255] "" Dashboard
+ SG_ ValueA m0 : 8|16@1+ (1,0) [0|65535] "" Dashboard
+ SG_ ValueB m1 : 8|32@1- (2,0) [-4294967296|4294967294] "" Dashboard
+ SG_ Always : 56|8@1+ (1,0) [0|0] "" Dashboard
+
+BO_ 513 Nested: 8 Gateway
+ SG_ Outer M : 0|4@1+ (1,0) [0|0] "" Dashboard
+ SG_ Inner m1M : 4|4@1+ (1,0) [0|0] "" Dashboard
+ SG_ Deep m2 : 8|8@1+ (1,0) [0|0] "" Dashboard
+ SG_ Deeper m3 : 8|16@0+ (1,0) [0|0] "" Dashboard
+ SG_ Shared m0 : 32|8@1- (1,0) [0|0] "" Dashboard
+
+BO_ 768 Floats: 12 Engine
+ SG_ Pressure : 0|32@1- (1,0) [-1000|1000] "bar" Gateway
+ SG_ Energy : 39|64@0- (2,1) [0|0] "" Gateway
+
+BO_ 1024 LargeFrame: 64 Gateway
+ SG_ Serial : 0|128@1+ (1,0) [0|0] "" Dashboard
+ SG_ Motorola : 135|96@0+ (1,0) [0|0] "" Dashboard
+ SG_ Long : 256|64@1+ (1,0) [0|0] "" Dashboard
+ SG_ LongSigned : 327|64@0- (1,0) [0|0] "" Dashboard
+ SG_ Crossing : 387|60@1- (0.001,-7) [0|0] "" Dashboard
+ SG_ Last : 504|8@1+ (1,0) [0|255] "" Dashboard
+
+BO_ 2566844926 VehicleSpeed: 8 Gateway
+ SG_ WheelSpeed : 8|16@1+ (0.00390625,0) [0|250.99609375] "km/h" Dashboard
+ SG_ Direction : 7|2@0+ (1,0) [0|3] "" Dashboard
+
+BO_ 2550136831 AMessageWithANameThatIsMuchTo_1: 8 Vector__XXX
+ SG_ ASignalWithANameThatIsMuchToo_01 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ ASignalWithANameThatIsMuchToo_02 : 8|8@1+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 3221225472 VECTOR__INDEPENDENT_SIG_MSG: 0 Vector__XXX
+ SG_ Orphan : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+
+BO_TX_BU_ 256 : Engine,Workshop;
+
+
+EV_ Ignition: 0 [0|1] "" 0 1 DUMMY_NODE_VECTOR0 Vector__XXX;
+
+CM_ "A small vehicle";
+CM_ BU_ Engine "Engine control unit";
+CM_ BO_ 256 "Engine status,
+sent every 10 ms";
+CM_ SG_ 256 EngineSpeed "The \"crankshaft\" speed";
+BA_DEF_  "BusType" STRING ;
+BA_DEF_  "Baudrate" INT 0 1000000;
+BA_DEF_ BU_  "NodeLayer" ENUM  "Low","High";
+BA_DEF_ BO_  "GenMsgCycleTime" INT 0 65535;
+BA_DEF_ BO_  "VFrameFormat" ENUM  "StandardCAN","ExtendedCAN","reserved","J1939PG","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","StandardCAN_FD","ExtendedCAN_FD";
+BA_DEF_ BO_  "SystemMessageLongSymbol" STRING ;
+BA_DEF_ SG_  "SystemSignalLongSymbol" STRING ;
+BA_DEF_ SG_  "GenSigStartValue" FLOAT 0 100000000000;
+BA_DEF_ SG_  "SPN" INT 0 524287;
+BA_DEF_ SG_  "Weight" FLOAT 0 1;
+BA_DEF_DEF_  "BusType" "CAN";
+BA_DEF_DEF_  "Baudrate" 500000;
+BA_DEF_DEF_  "NodeLayer" "Low";
+BA_DEF_DEF_  "GenMsgCycleTime" 0;
+BA_DEF_DEF_  "VFrameFormat" "StandardCAN";
+BA_DEF_DEF_  "SystemMessageLongSymbol" "";
+BA_DEF_DEF_  "SystemSignalLongSymbol" "";
+BA_DEF_DEF_  "GenSigStartValue" 0;
+BA_DEF_DEF_  "SPN" 0;
+BA_DEF_DEF_  "Weight" 0.5;
+BA_ "BusType" "CAN FD";
+BA_ "NodeLayer" BU_ Engine 1;
+BA_ "GenMsgCycleTime" BO_ 256 10;
+BA_ "GenMsgCycleTime" BO_ 257 20;
+BA_ "GenMsgCycleTime" BO_ 512 100;
+BA_ "VFrameFormat" BO_ 768 14;
+BA_ "VFrameFormat" BO_ 1024 14;
+BA_ "VFrameFormat" BO_ 2566844926 3;
+BA_ "VFrameFormat" BO_ 2550136831 1;
+BA_ "SystemMessageLongSymbol" BO_ 2550136831 "AMessageWithANameThatIsMuchTooLongForTheFormat";
+BA_ "SystemSignalLongSymbol" SG_ 2550136831 ASignalWithANameThatIsMuchToo_01 "ASignalWithANameThatIsMuchTooLongNumberOne";
+BA_ "SystemSignalLongSymbol" SG_ 2550136831 ASignalWithANameThatIsMuchToo_02 "ASignalWithANameThatIsMuchTooLongNumberTwo";
+BA_ "GenSigStartValue" SG_ 256 Torque 200;
+BA_ "GenSigStartValue" SG_ 512 Mux 1;
+BA_ "SPN" SG_ 2566844926 WheelSpeed 84;
+BA_ "Weight" SG_ 256 EngineSpeed 0.75;
+VAL_ 256 Gear 0 "Neutral" 1 "First" 2 "Second" 7 "Not available" ;
+VAL_ 256 Load -1 "Unknown" ;
+VAL_ 2566844926 Direction 0 "Stop" 1 "Forward" 2 "Reverse" ;
+SIG_VALTYPE_ 768 Pressure : 1;
+SIG_VALTYPE_ 768 Energy : 2;
+SIG_GROUP_ 256 Drive 1 : EngineSpeed Torque;
+SG_MUL_VAL_ 513 Inner Outer 1-1;
+SG_MUL_VAL_ 513 Deep Inner 2-2;
+SG_MUL_VAL_ 513 Deeper Inner 3-3, 5-7;
+SG_MUL_VAL_ 513 Shared Outer 0-0, 1-3;
+

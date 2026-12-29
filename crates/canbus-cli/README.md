@@ -13,6 +13,9 @@ can viewer -i kvaser -c 0 -b 500k                  # a live table
 can bridge -i socketcan -c can0 --to -i virtual -c test
 can send -i socketcan -c can0 123#DEADBEEF
 can logconvert in.trc out.blf
+can logconvert in.blf out.csv --database car.dbc   # a row for each value
+can decode car.dbc drive.blf                       # what the messages mean
+can decode car.dbc -i socketcan -c can0 --only EngineData.EngineSpeed
 can hwtest pcan:PCAN_USBBUS1@500k socketcan:can0@500k --report report.json
 can completions bash > /etc/bash_completion.d/can
 ```
@@ -32,7 +35,11 @@ can completions bash > /etc/bash_completion.d/can
 - **`can player`** can go faster (`--speed 10`), repeat (`--loop`), and shorten long pauses
   (`--skip 5`).
 - **`can viewer`** shows a row per identifier. `t` switches to a list of all messages,
-  `space` pauses, and `q` quits.
+  `space` pauses, and `q` quits. With `--database`, it shows values, and `d` switches back to
+  bytes.
+- **Databases** can be `.dbc`, `.arxml`, `.kcd`, `.sym` or `.dbf` files. `--lenient` leaves out what
+  is wrong in them, `--bus-name` picks one of several buses, and `--j1939` finds messages by their
+  parameter group even if the file doesn't say that it is for J1939.
 - **`can hwtest`** tests two adapters on one terminated cable with nothing else on it: frames of
   every kind and length both ways, loss at 50 % and 90 % load, timestamps, own messages,
   listen-only, filters and periodic sending. What an adapter can't do is skipped, and it says

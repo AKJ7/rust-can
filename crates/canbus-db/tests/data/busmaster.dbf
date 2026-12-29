@@ -1,0 +1,57 @@
+//******************************BUSMASTER Messages and signals Database ******************************//
+
+[DATABASE_VERSION] 1.3
+
+[PROTOCOL] CAN
+
+[BUSMASTER_VERSION] [3.2.2]
+[NUMBER_OF_MESSAGES] 3
+
+[START_MSG] EngineData,256,8,4,1,S,Engine
+[START_SIGNALS] EngineSpeed,16,1,0,U,65535,0,1,0.000000,0.250000,rpm,,Gateway,Dashboard
+[START_SIGNALS] Torque,12,3,0,I,2047,-2048,1,-100.000000,0.500000,Nm,,Gateway
+[START_SIGNALS] Pressure,16,6,0,U,65535,0,0,0.000000,1.000000,,,
+[START_SIGNALS] Gear,3,8,2,U,7,0,1,0,1,,,Dashboard
+[VALUE_DESCRIPTION] "Neutral",0
+[VALUE_DESCRIPTION] "First, forward",1
+[END_MSG]
+
+[START_MSG] Multiplexed,512,8,3,1,S,Gateway
+[START_SIGNALS] Page,8,1,0,U,255,0,1,0,1,,M,
+[START_SIGNALS] Voltage,16,2,0,U,65535,0,1,0,0.001,V,m0,
+[START_SIGNALS] Hours,32,2,0,U,4294967295,0,1,0,1,h,m1,
+[END_MSG]
+
+[START_MSG] Floats,419365374,12,2,1,X,
+[START_SIGNALS] Single,32,1,0,F,100,-100,1,0,0,,,
+[START_SIGNALS] Double,64,5,0,D,100,-100,1,0,1,,,
+[END_MSG]
+
+[START_VALUE_TABLE]
+[END_VALUE_TABLE]
+
+[NODE] Engine,Gateway,Dashboard
+
+[START_DESC]
+
+[START_DESC_NET]
+"A small vehicle";
+[END_DESC_NET]
+
+[START_DESC_NODE]
+Engine "Engine control unit";
+[END_DESC_NODE]
+
+[START_DESC_MSG]
+256 S "Engine status,
+sent every 10 ms";
+[END_DESC_MSG]
+
+[START_DESC_SIG]
+256 S EngineSpeed "Of the crankshaft";
+[END_DESC_SIG]
+[END_DESC]
+
+[START_PARAM]
+"Something",1
+[END_PARAM]

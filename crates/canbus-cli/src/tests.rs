@@ -401,3 +401,88 @@ fn completions() {
     run(parse("can completions bash"), &Env::new(out.clone())).unwrap();
     assert!(out.lines().iter().any(|l| l.contains("logconvert")));
 }
+
+const DATABASE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../canbus-db/tests/data/vehicle.dbc"
+);
+
+fn output(line: &str) -> Result<Vec<String>> {
+    let out = Buffer::default();
+    run(parse(line), &Env::new(out.clone()))?;
+    Ok(out.lines())
+}
+
+#[test]
+fn decode_shows_values() {
+    let dir = Dir::new("decode");
+    let log = dir.file("in.log");
+    let frames = [
+        (0, "100#7017000000080000"),
+        (10, "7FF#01"),
+        (20, "18FEF100#0000400000000000"),
+    ];
+    write_log(&log, &frames);
+    let lines = output(&format!("can decode {DATABASE} {log}")).unwrap();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with("(1700000000.000000) "), "{lines:?}");
+    assert!(lines[0].contains("EngineData: EngineSpeed=1500 rpm, Torque=-100 Nm"));
+    assert!(lines[1].contains("VehicleSpeed: "), "{lines:?}");
+    assert!(lines[1].contains("WheelSpeed=64 km/h"), "{lines:?}");
+
+    let all = output(&format!("can decode {DATABASE} {log} --all")).unwrap();
+    assert_eq!(all.len(), 3);
+    let only = "--only EngineData.Gear";
+    let gear = output(&format!("can decode {DATABASE} {log} {only}")).unwrap();
+    assert!(gear[0].ends_with(" EngineData: Gear=First"), "{gear:?}");
+    assert_eq!(gear.len(), 1);
+    let error = can(&format!("can decode {DATABASE} {log} --only Nothing")).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    let error = can(&format!("can decode {DATABASE} {log} --bus-name Rear")).unwrap_err();
+    assert!(error.message().contains("no names of buses"), "{error}");
+}
+
+#[test]
+fn decode_receives() {
+    let running = Running::new(&format!("can decode {DATABASE} -i virtual -c cli-decode"));
+    let bus = open("cli-decode");
+    send_until(&*bus, "100#7017000000080000", || {
+        !running.out.lines().is_empty()
+    });
+    let lines = running.end().unwrap();
+    assert!(lines[0].contains("EngineSpeed=1500 rpm"), "{lines:?}");
+}
+
+#[test]
+fn logconvert_writes_values() {
+    let dir = Dir::new("values");
+    let (log, table) = (dir.file("in.log"), dir.file("out.csv"));
+    write_log(
+        &log,
+        &[
+            (0, "101#010203"),
+            (10, "7FF#01"),
+            (20, "100#0000000000080000"),
+        ],
+    );
+    can(&format!(
+        "can logconvert {log} {table} --database {DATABASE}"
+    ))
+    .unwrap();
+    let text = std::fs::read_to_string(&table).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "timestamp,channel,id,message,signal,value,unit,text"
+    );
+    assert_eq!(lines.len(), 1 + 3 + 5);
+    let ends = |line: &str, end: &str| assert!(line.ends_with(end), "{line}");
+    ends(lines[1], ",101,Counted,Checksum,1,,");
+    ends(lines[7], ",100,EngineData,Gear,1,,First");
+
+    let other = dir.file("out.asc");
+    let error = can(&format!(
+        "can logconvert {log} {other} --database {DATABASE}"
+    ));
+    assert_eq!(error.unwrap_err().kind(), ErrorKind::Unsupported);
+}

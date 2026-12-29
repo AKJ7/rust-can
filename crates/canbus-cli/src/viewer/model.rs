@@ -4,6 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use canbus::{Channel, Direction, Frame, IdExt as _, Message, Timestamp};
+use canbus_db::Database;
 
 /// How many messages the list keeps.
 const TRACE: usize = 10_000;
@@ -62,6 +63,11 @@ pub(super) struct Model {
     pub(super) open: bool,
     pub(super) paused: bool,
     pub(super) trace: bool,
+    pub(super) db: Option<Database>,
+    /// Whether to show values and not bytes, if the database has them.
+    values: bool,
+    /// How many characters of the values are left out.
+    shift: usize,
     pub(super) start: Option<Timestamp>,
     sorted: bool,
     /// In the order they appeared.
@@ -83,6 +89,9 @@ impl Model {
             open: true,
             paused: false,
             trace: false,
+            db: None,
+            values: false,
+            shift: 0,
             start: None,
             sorted: true,
             rows: Vec::new(),
@@ -91,6 +100,20 @@ impl Model {
             table_offset: 0,
             trace_offset: 0,
         }
+    }
+
+    pub(super) fn set_database(&mut self, db: Database) {
+        self.db = Some(db);
+        self.values = true;
+    }
+
+    /// What the database says about a frame, unless bytes are wanted.
+    pub(super) fn decoded(&self, frame: &Frame) -> Option<String> {
+        let db = self.db.as_ref().filter(|_| self.values)?;
+        let text = crate::database::decode(db, frame)?.to_string();
+        // Texts of a file could have some that move the cursor.
+        let text = text.chars().filter(|c| !c.is_control());
+        Some(text.skip(self.shift).collect())
     }
 
     pub(super) fn add(&mut self, msg: Message, now: Instant) {
@@ -153,6 +176,15 @@ impl Model {
 
     pub(super) fn toggle_sort(&mut self) {
         self.sorted = !self.sorted;
+    }
+
+    pub(super) fn toggle_values(&mut self) {
+        self.values = !self.values;
+    }
+
+    /// Moves the values to the left, or back.
+    pub(super) fn shift(&mut self, by: isize) {
+        self.shift = self.shift.saturating_add_signed(by).min(10_000);
     }
 
     pub(super) fn toggle_trace(&mut self) {

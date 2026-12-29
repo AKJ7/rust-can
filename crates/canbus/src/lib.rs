@@ -29,6 +29,7 @@
 //! - The crate `rust-can-j1939` has SAE J1939, the protocol of trucks.
 //! - The crate `rust-can-canopen` has CANopen, the protocol of machines and drives.
 //! - The crate `rust-can-uds` has UDS, to diagnose and flash control units.
+//! - The crate `rust-can-db` has signal databases, such as DBC and ARXML files.
 //!
 //! # Features
 //!

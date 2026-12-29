@@ -31,6 +31,8 @@ In code, the crate is called `canbus`.
 - **`rust-can-canopen`** has CANopen, the protocol of machines and drives, for devices and
   masters.
 - **`rust-can-uds`** has UDS, to diagnose and flash control units.
+- **`rust-can-db`** has signal databases: what the bits of each message mean, from DBC, ARXML,
+  KCD, SYM and DBF files.
 - **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
 - **`rust-can-bridge32`** runs 32-bit J2534 and RP1210 drivers for 64-bit programs.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
@@ -77,10 +79,28 @@ can logger -i socketcan -c can0 -f drive.blf       # record until Ctrl+C
 can player -i socketcan -c can0 drive.blf          # replay with the recorded times
 can viewer -i slcan -c /dev/ttyACM0 -b 500k        # a live table
 can logconvert drive.blf drive.asc
+can decode car.dbc drive.blf                       # what the messages mean
 can hwtest pcan:PCAN_USBBUS1@500k socketcan:can0@500k   # do these two adapters work?
 ```
 
 [Its README](crates/canbus-cli/README.md) has the rest.
+
+## Signals
+
+`rust-can-db` reads the files that say what is in each message, and turns frames into values
+and back:
+
+```rust
+use canbus_db::Database;
+
+let db = Database::open("powertrain.dbc")?;
+println!("{}", db.decode(&frame)?); // EngineData: EngineSpeed=1500 rpm, Gear=First
+let frame = db.encode("EngineData", &[("EngineSpeed", 1500.0)])?;
+let column = db.signal("EngineData.EngineSpeed")?.decode_batch(&batch); // of a FrameBatch
+```
+
+`Restbus` sends the messages of nodes that aren't there. [Its README](crates/canbus-db/README.md)
+has the rest.
 
 ## ISO-TP
 
@@ -251,6 +271,16 @@ adapter or the time that frames take on a real bus.
 | SQLite | 478 ns | 1.2 µs | 2.4× |
 
 Log files are read into the columns of a `FrameBatch` at 2 to 15 million messages per second.
+`tools/bench_db.py` compares signal databases with cantools 45, on the same computer with
+Python 3.12:
+
+| | rust-can | cantools | |
+| --- | --- | --- | --- |
+| Open a file | 118 µs | 6.6 ms | 56× |
+| Decode a frame with 5 signals | 148 ns | 2.0 µs | 14× |
+| Encode it | 532 ns | 5.7 µs | 11× |
+| One signal of many frames, per frame | 6.3 ns | 1.9 µs | 307× |
+
 On eight `vcan` interfaces at once, 200,000 frames per second are received without a loss
 (`tools/bench-load.sh`).
 

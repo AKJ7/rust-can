@@ -4,6 +4,7 @@ mod model;
 mod view;
 
 use std::io::{self, IsTerminal as _};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use canbus::{BufferedReader, Error, ErrorKind, Notifier, Result};
@@ -11,6 +12,7 @@ use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::bus_args::BusArgs;
+use crate::database::LoadArgs;
 use crate::output::Env;
 use model::Model;
 
@@ -18,12 +20,20 @@ use model::Model;
 const FRAME: Duration = Duration::from_millis(50);
 
 /// Keys: q quits, space pauses, t switches between the table and a list of all messages, s
-/// sorts by identifier or by first appearance, c clears, and the arrow keys scroll.
+/// sorts by identifier or by first appearance, c clears, and the arrow keys scroll. With a
+/// database, d switches between values and bytes.
 #[derive(Debug, clap::Args)]
 pub(crate) struct Args {
     /// Start with the list of all messages
     #[arg(long)]
     trace: bool,
+
+    /// Show the values that messages have by this database: a dbc, arxml, kcd, sym or dbf file
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+
+    #[command(flatten)]
+    load: LoadArgs,
 
     #[command(flatten)]
     bus: BusArgs,
@@ -36,9 +46,14 @@ pub(crate) fn run(args: &Args, env: &Env) -> Result<()> {
             "the viewer needs a terminal; `can logger` prints messages anywhere",
         ));
     }
+    let db = args.database.as_ref().map(|path| args.load.open(path));
+    let db = db.transpose()?;
     let bus = args.bus.open()?;
     let info = bus.info();
     let mut model = Model::new(format!("{} {}", info.interface, info.channel));
+    if let Some(db) = db {
+        model.set_database(db);
+    }
     if args.trace {
         model.toggle_trace();
     }
@@ -101,6 +116,9 @@ fn press(model: &mut Model, key: KeyEvent) -> bool {
         KeyCode::Char(' ') => model.toggle_pause(),
         KeyCode::Char('s') => model.toggle_sort(),
         KeyCode::Char('t') => model.toggle_trace(),
+        KeyCode::Char('d') => model.toggle_values(),
+        KeyCode::Left => model.shift(-10),
+        KeyCode::Right => model.shift(10),
         KeyCode::Up => model.scroll(-1),
         KeyCode::Down => model.scroll(1),
         KeyCode::PageUp => model.scroll(-20),
@@ -191,6 +209,33 @@ mod tests {
             &mut model,
             KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)
         ));
+    }
+
+    #[test]
+    fn values_by_a_database() {
+        let text = "BO_ 256 Engine: 2 A\n SG_ Speed : 0|8@1+ (10,0) [0|0] \"rpm\" A\n \
+                    SG_ Load : 8|8@1+ (1,0) [0|0] \"%\" A\n";
+        let db = canbus_db::Database::parse(text, canbus_db::Format::Dbc).unwrap();
+        let mut model = Model::new("virtual test".into());
+        model.set_database(db);
+        let now = Instant::now();
+        model.add(msg(0x100, 0, &[150, 7]), now);
+        model.add(msg(0x200, 1, &[0xAB]), now);
+        let rows = |model: &mut Model| lines(&draw(model, now))[2..4].to_vec();
+        let table = rows(&mut model);
+        assert!(
+            table[0].ends_with(" Engine: Speed=1500 rpm, Load=7 %"),
+            "{table:?}"
+        );
+        assert!(table[1].ends_with(" AB"), "{table:?}");
+        key(&mut model, KeyCode::Right);
+        assert!(rows(&mut model)[0].ends_with(" eed=1500 rpm, Load=7 %"));
+        key(&mut model, KeyCode::Left);
+        key(&mut model, KeyCode::Char('d'));
+        assert!(rows(&mut model)[0].ends_with(" 96 07"));
+        key(&mut model, KeyCode::Char('d'));
+        key(&mut model, KeyCode::Char('t'));
+        assert!(rows(&mut model)[0].ends_with(" Engine: Speed=1500 rpm, Load=7 %"));
     }
 
     #[test]

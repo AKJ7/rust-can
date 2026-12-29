@@ -129,11 +129,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: pip install python-can==4.6.1 asammdf==8.8.27 msgpack canopen==2.4.1 udsoncan==1.26.1
+      - run: pip install python-can==4.6.1 asammdf==8.8.27 msgpack canopen==2.4.1 udsoncan==1.26.1 cantools==45.0.0
       - run: tools/check_logs.py check
       - run: CANBUS_TEST_PYTHON=$(command -v python) cargo test --locked -p rust-can --test udp_multicast python_can
       - run: CANBUS_TEST_PYTHON=$(command -v python) cargo test --locked -p rust-can-canopen --test python
       - run: CANBUS_TEST_PYTHON=$(command -v python) cargo test --locked -p rust-can-uds --test python
+      - run: CANBUS_TEST_PYTHON=$(command -v python) cargo test --locked -p rust-can-db --test python
 
   # The Python package, also with python-can's own tests.
   python:

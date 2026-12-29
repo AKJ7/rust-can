@@ -1,6 +1,6 @@
 #!/bin/sh
-# Checks that rust-can, rust-can-io, rust-can-isotp, rust-can-j1939, rust-can-canopen and
-# rust-can-uds build without warnings with each feature alone, with none, and in the combinations that share code.
+# Checks that rust-can, rust-can-io, rust-can-isotp, rust-can-j1939, rust-can-canopen,
+# rust-can-uds and rust-can-db build without warnings with each feature alone, with none, and in the combinations that share code.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -26,4 +26,8 @@ for features in "" std; do
         echo "$crate features: ${features:-none}"
         cargo check --quiet --locked -p "$crate" --no-default-features --features "$features" "$@"
     done
+done
+for features in "" restbus; do
+    echo "rust-can-db features: ${features:-none}"
+    cargo check --quiet --locked -p rust-can-db --no-default-features --features "$features" "$@"
 done

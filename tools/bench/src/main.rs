@@ -1,4 +1,4 @@
-//! The Rust half of `tools/bench.py`, which runs it and says what is measured. Prints lines
+//! The Rust half of `tools/bench.py` and `tools/bench_db.py`, which run it and say what is measured. Prints lines
 //! of a name and nanoseconds per message.
 
 use std::error::Error;
@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use canbus::{Bus, BusConfig, DataFrame, Frame, FrameBatch, IdExt as _, Message, id};
+use canbus_db::{Database, DecodedSignal, LoadOptions};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -19,6 +20,8 @@ fn main() -> Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
+        ["database", path] => database(path),
+        ["open", path] => open_database(path),
         ["frame"] => build_frames(),
         ["bus", name, bus] => send_and_receive(name, bus),
         ["echo", bus] => echo(bus),
@@ -58,6 +61,83 @@ fn build_frames() -> Result {
         results.push(per_message(start.elapsed(), COUNT as usize));
     }
     report("frame", results);
+    Ok(())
+}
+
+/// The data of a frame, from one that both halves count.
+fn counted(i: u32) -> [u8; 8] {
+    let i = i.wrapping_mul(2_654_435_761);
+    let mut data = [0; 8];
+    data[..4].copy_from_slice(&i.to_le_bytes());
+    data[4..].copy_from_slice(&i.to_be_bytes());
+    data
+}
+
+fn open_database(path: &str) -> Result {
+    let mut results = Vec::new();
+    for _ in 0..REPEATS {
+        let start = Instant::now();
+        black_box(LoadOptions::new().with_lenient(true).open(path)?);
+        results.push(per_message(start.elapsed(), 1));
+    }
+    report("open", results);
+    Ok(())
+}
+
+fn database(path: &str) -> Result {
+    const COUNT: u32 = 100_000;
+    open_database(path)?;
+    let db = Database::open(path)?;
+    let id = id::standard(256)?;
+    let frames = (0..COUNT).map(|i| Ok(DataFrame::new(id, &counted(i))?.into()));
+    let frames = frames.collect::<Result<Vec<Frame>>>()?;
+    let mut results = Vec::new();
+    let mut sum = 0.0;
+    for _ in 0..REPEATS {
+        sum = 0.0;
+        let start = Instant::now();
+        for frame in &frames {
+            let decoded = db.decode(black_box(frame))?;
+            sum += decoded
+                .signals
+                .iter()
+                .map(DecodedSignal::value)
+                .sum::<f64>();
+        }
+        results.push(per_message(start.elapsed(), frames.len()));
+    }
+    report("decode", results);
+    println!("check decode\t{sum:.3}");
+
+    let mut results = Vec::new();
+    for _ in 0..REPEATS {
+        let start = Instant::now();
+        for i in 0..COUNT {
+            let values = [
+                ("EngineSpeed", f64::from(i % 16_000)),
+                ("Torque", 100.0),
+                ("Temperature", 20.0),
+                ("Gear", 1.0),
+                ("Load", 50.0),
+            ];
+            black_box(db.encode("EngineData", black_box(&values))?);
+        }
+        results.push(per_message(start.elapsed(), COUNT as usize));
+    }
+    report("encode", results);
+
+    let mut batch = FrameBatch::new();
+    batch.extend(frames.into_iter().map(Message::now));
+    let speed = db.signal("EngineData.EngineSpeed")?;
+    let mut results = Vec::new();
+    for _ in 0..REPEATS {
+        let start = Instant::now();
+        let values = black_box(speed.decode_batch(black_box(&batch)));
+        results.push(per_message(start.elapsed(), batch.len()));
+        sum = values.iter().sum();
+    }
+    report("signal", results);
+    println!("check signal\t{sum:.3}");
     Ok(())
 }
 

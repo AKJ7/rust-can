@@ -33,4 +33,4 @@ If an upload fails half way, run the failed jobs again. They skip what is there 
   `cargo login` and then `tools/publish-crates.sh --execute`, which leaves out what is there.
   After that, add the workflow `release.yml` and the environment `release` in the settings of
   each crate: `rust-can`, `rust-can-core`, `rust-can-io`, `rust-can-isotp`, `rust-can-j1939`,
-  `rust-can-canopen`, `rust-can-uds`, `rust-can-bridge32` and `rust-can-cli`.
+  `rust-can-canopen`, `rust-can-uds`, `rust-can-db`, `rust-can-bridge32` and `rust-can-cli`.
