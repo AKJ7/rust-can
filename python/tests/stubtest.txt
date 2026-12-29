@@ -1,0 +1,2 @@
+# pyo3 adds it. All the names in it are compared.
+rust_can._native.__all__

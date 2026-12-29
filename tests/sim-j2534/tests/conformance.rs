@@ -95,8 +95,9 @@ fn opening_and_closing() {
     // SAFETY: takes nothing.
     assert_eq!(unsafe { bitrate() }, 250_000);
     assert_eq!(bus.info().bitrate, Some(250_000));
-    let device = bus.info().device.clone().unwrap();
-    assert!(device.ends_with("firmware 1.17, driver 3.02"), "{device}");
+    let info = bus.info();
+    let versions = (info.firmware.as_deref(), info.driver.as_deref());
+    assert_eq!(versions, (Some("1.17"), Some("3.02")));
     bus.close().unwrap();
     let wrong = devices.config().with_bitrate(123_456);
     let err = open(wrong).err().unwrap();

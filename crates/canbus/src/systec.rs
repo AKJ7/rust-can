@@ -400,6 +400,9 @@ pub(crate) fn open(config: &BusConfig) -> Result<Box<dyn Bus>> {
         | Capabilities::CONFIGURE;
     let mut info = basics.info("systec", text, capabilities);
     info.device = Some(hardware.describe());
+    let version = hardware.firmware;
+    let (major, minor) = (version & 0xFF, version >> 8 & 0xFF);
+    info.firmware = Some(format!("{major}.{minor}.{}", version >> 16));
     let driver = Systec {
         module,
         channel,
@@ -419,6 +422,8 @@ impl Systec {
 }
 
 impl Driver for Systec {
+    const TELLS_LOSSES: bool = true;
+
     fn write(&self, frame: &Outgoing) -> Result<bool> {
         let message = RawMessage {
             id: frame.id,

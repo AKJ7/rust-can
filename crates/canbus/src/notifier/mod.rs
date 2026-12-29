@@ -13,17 +13,21 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(feature = "tokio")]
 pub use asynchronous::{AsyncNotifier, RunningAsyncNotifier};
 pub use reader::BufferedReader;
 pub use redirect::Redirect;
 
-use crate::{Bus, BusInfo, Channel, Error, ErrorKind, Listener, Message, Result, Source};
+use crate::{Bus, BusInfo, BusStats, Channel, Error, ErrorKind, Listener, Message, Result, Source};
 
 /// How long a receiving thread waits before it looks whether to stop.
 const POLL: Duration = Duration::from_millis(50);
+/// The most messages that are received at a time.
+const BATCH: usize = 256;
+/// How often to look whether the bus lost messages.
+const CHECK_LOSSES: Duration = Duration::from_millis(200);
 /// How many messages wait for a slow listener.
 const DEFAULT_QUEUE_SIZE: usize = 16_384;
 
@@ -56,6 +60,8 @@ const DEFAULT_QUEUE_SIZE: usize = 16_384;
 ///   [`Listener::on_message_from`] is told the bus itself.
 /// - **Errors** from receiving go to [`Listener::on_error_from`]. Receiving goes on after
 ///   them, unless the bus is [`ErrorKind::Closed`], which leaves the other buses running.
+/// - **Lost messages:** if [`Bus::stats`] says that the system dropped some, because the
+///   computer or an inline listener was too slow, [`Listener::on_error_from`] tells how many.
 /// - **A listener that panics** isn't called again. The others are not affected, and
 ///   [`RunningNotifier::stop`] returns an error.
 ///
@@ -132,30 +138,78 @@ impl Notifier {
                 break;
             };
             let stop = Arc::clone(&running.stop);
+            let losses = Losses::new(bus.stats());
             running.threads.push(spawn("canbus-notifier", move || {
-                receive(&*bus, index, &dispatcher, &stop);
+                receive(&*bus, index, &dispatcher, losses, &stop);
             })?);
         }
         Ok(running)
     }
 }
 
-fn receive(bus: &dyn Bus, index: usize, dispatcher: &Dispatcher, stop: &AtomicBool) {
+fn receive(
+    bus: &dyn Bus,
+    index: usize,
+    dispatcher: &Dispatcher,
+    mut losses: Losses,
+    stop: &AtomicBool,
+) {
     let mut failing = false;
+    let mut messages = Vec::new();
     while !stop.load(Ordering::Relaxed) {
-        match bus.recv(Some(POLL)) {
-            Ok(None) => {}
-            Ok(Some(msg)) => {
-                failing = false;
-                dispatcher.message(index, msg);
+        let result = bus.recv_batch(&mut messages, BATCH, Some(POLL));
+        for msg in messages.drain(..) {
+            failing = false;
+            dispatcher.message(index, msg);
+        }
+        if let Err(e) = result {
+            if dispatcher.error(index, e, &mut failing) {
+                return;
             }
-            Err(e) => {
-                if dispatcher.error(index, e, &mut failing) {
-                    return;
-                }
-                // Don't spin on a driver that keeps failing.
-                thread::sleep(POLL);
-            }
+            // Don't spin on a driver that keeps failing.
+            thread::sleep(POLL);
+        }
+        if losses.due() {
+            losses.report(index, bus.stats(), dispatcher);
+        }
+    }
+    losses.report(index, bus.stats(), dispatcher);
+}
+
+/// Tells listeners about messages that a bus lost and only counted.
+struct Losses {
+    checked: Instant,
+    dropped: u64,
+    reported: bool,
+}
+
+impl Losses {
+    /// What was lost before the notifier started doesn't count.
+    fn new(stats: Result<BusStats>) -> Self {
+        Self {
+            checked: Instant::now(),
+            dropped: stats.ok().and_then(|s| s.rx_dropped).unwrap_or(0),
+            reported: false,
+        }
+    }
+
+    fn due(&self) -> bool {
+        self.checked.elapsed() >= CHECK_LOSSES
+    }
+
+    fn report(&mut self, index: usize, stats: Result<BusStats>, dispatcher: &Dispatcher) {
+        self.checked = Instant::now();
+        // Overruns are errors of receiving, so listeners know about them.
+        let Some(dropped) = stats.ok().and_then(|s| s.rx_dropped) else {
+            return;
+        };
+        let new = dropped.saturating_sub(self.dropped);
+        if new > 0 {
+            self.dropped = dropped;
+            let message =
+                format!("{new} received messages were lost, as this program was too slow");
+            let error = Error::new(ErrorKind::Operation, message);
+            dispatcher.error(index, error, &mut self.reported);
         }
     }
 }

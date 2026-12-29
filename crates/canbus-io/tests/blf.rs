@@ -528,3 +528,29 @@ mod lin {
         );
     }
 }
+
+#[test]
+fn a_continued_file_has_a_header_for_all_of_it() {
+    let path = std::env::temp_dir().join(format!("canbus-io-continued-{}.blf", std::process::id()));
+    // Its times are since the first start, so a second start changes nothing.
+    for n in 0..3 {
+        let mut writer = LogWriter::append(&path, WriteOptions::new()).unwrap();
+        let frame = DataFrame::new(id::standard(1).unwrap(), &[1]).unwrap();
+        let msg = Message::new(Frame::from(frame), time(START + n * 2_000_000_000));
+        writer.write(&msg).unwrap();
+        writer.finish().unwrap();
+    }
+    let size = std::fs::metadata(&path).unwrap().len();
+    let mut reader = Reader::open(&path).unwrap();
+    let header = *reader.header();
+    let mut times = Vec::new();
+    while let Some(object) = reader.next_object().unwrap() {
+        times.push(object.timestamp().unwrap().as_nanos() - START);
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(times, [0, 2_000_000_000, 4_000_000_000]);
+    assert_eq!(header.objects, 3);
+    assert_eq!(header.file_size, size);
+    assert_eq!(header.start, Some(time(START)));
+    assert_eq!(header.end, Some(time(START + 4_000_000_000)));
+}

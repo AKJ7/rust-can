@@ -1,0 +1,35 @@
+[package]
+name = "rust-can-uds"
+description = "UDS (ISO 14229) for the rust-can crate: diagnosing and flashing control units"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["can", "uds", "diagnostics", "automotive", "isotp"]
+categories = ["network-programming", "no-std"]
+readme = "README.md"
+
+[lib]
+name = "canbus_uds"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["std"]
+# Client and Endpoint, which run the protocol on a bus
+std = ["canbus-core/std", "canbus-isotp/std"]
+
+[dependencies]
+bitflags.workspace = true
+canbus-core.workspace = true
+canbus-isotp.workspace = true
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["virtual", "socketcan"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

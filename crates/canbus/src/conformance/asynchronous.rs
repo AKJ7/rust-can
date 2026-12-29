@@ -77,6 +77,39 @@ pub async fn send_and_receive(h: &impl AsyncHarness) {
     }
 }
 
+/// `recv_batch` receives the same messages as `recv`, in the same order.
+pub async fn batches(h: &impl AsyncHarness) {
+    let (a, b) = (h.open(false).await, h.open(false).await);
+    let sent: Vec<Frame> = (0..60u16)
+        .map(|i| std_frame(0x100 + i, &i.to_le_bytes()))
+        .collect();
+    b.set_filters(&[Filter::standard(0x101, 0x701)])
+        .expect("set_filters failed");
+    for frame in &sent {
+        send(&a, frame).await;
+    }
+    let (mut messages, count) = (Vec::new(), sent.len() / 2);
+    while messages.len() < count {
+        let max = (count - messages.len()).min(7);
+        let before = messages.len();
+        let new = timeout(ARRIVAL_TIMEOUT, b.recv_batch(&mut messages, max))
+            .await
+            .expect("a frame did not arrive")
+            .expect("recv_batch failed");
+        assert!((1..=max).contains(&new), "asked for {max}, got {new}");
+        assert_eq!(messages.len() - before, new, "a wrong count");
+        if messages.len() < count {
+            messages.push(recv(&b).await);
+        }
+    }
+    let got: Vec<Frame> = messages.drain(..).map(|m| m.frame).collect();
+    let odd: Vec<Frame> = sent.iter().skip(1).step_by(2).cloned().collect();
+    assert_eq!(got, odd, "frames received in batches");
+    let rest = timeout(QUIET, b.recv_batch(&mut messages, 10)).await;
+    assert!(rest.is_err(), "received {messages:?} as well");
+    b.stats().expect("stats failed");
+}
+
 /// Filters pass only matching frames, and no filters pass everything.
 pub async fn filters(h: &impl AsyncHarness) {
     let (a, b) = (h.open(false).await, h.open(false).await);
@@ -244,7 +277,7 @@ macro_rules! async_conformance_tests {
             use super::*;
 
             $crate::async_conformance_tests!(@tests $harness;
-                send_and_receive, filters, own_messages, frame_kinds,
+                send_and_receive, batches, filters, own_messages, frame_kinds,
                 cancelled_recv_loses_nothing, periodic, close);
         }
     };

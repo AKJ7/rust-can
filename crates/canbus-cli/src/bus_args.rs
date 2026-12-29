@@ -60,7 +60,7 @@ pub(crate) struct BusArgs {
 /// Options that take several values, as python-can's do, also take what was meant to follow.
 const SEPARATE: &str = " (if this is not meant for this option, put `--` before it)";
 
-fn pair(text: &str) -> std::result::Result<(String, String), String> {
+pub(crate) fn pair(text: &str) -> std::result::Result<(String, String), String> {
     match text.split_once('=') {
         Some((name, value)) if !name.is_empty() => Ok((name.replace('-', "_"), value.to_owned())),
         _ => Err(format!("it has to be NAME=VALUE{SEPARATE}")),

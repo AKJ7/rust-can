@@ -127,6 +127,8 @@ fn bitrates_reach_the_driver() {
         bus.info().device.as_deref(),
         Some("PCAN-USB FD, device ID 1")
     );
+    assert_eq!(bus.info().firmware.as_deref(), Some("3.4.2"));
+    assert_eq!(bus.info().driver.as_deref(), Some("PCAN-Basic 4.9.0.0"));
 
     let adapters = Adapters::new(false);
     let mut config = adapters.config();

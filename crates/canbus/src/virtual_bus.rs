@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use crate::detect::{DetectOptions, Detected};
 use crate::{
-    Bus, BusConfig, BusInfo, BusState, Capabilities, Channel, ControllerState, Direction, Error,
-    ErrorClass, ErrorFrame, ErrorKind, Filter, Frame, Id, Message, Options, Protocol,
+    Bus, BusConfig, BusInfo, BusState, BusStats, Capabilities, Channel, ControllerState, Direction,
+    Error, ErrorClass, ErrorFrame, ErrorKind, Filter, Frame, Id, Message, Options, Protocol,
     ProtocolViolation, Result, SoftwareFilters, Timestamp,
 };
 
@@ -184,6 +184,32 @@ impl Endpoint {
     }
 
     fn pop(&self, timeout: Option<Duration>) -> Option<Message> {
+        self.pop_first(timeout).0
+    }
+
+    /// Adds what has arrived to `messages`, at most `max`, once there is something.
+    fn pop_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> usize {
+        let (Some(first), mut state) = self.pop_first(timeout) else {
+            return 0;
+        };
+        messages.push(first);
+        let (now, mut count) = (Instant::now(), 1);
+        while count < max && state.queue.front().is_some_and(|(at, _)| *at <= now) {
+            messages.extend(state.queue.pop_front().map(|(_, msg)| msg));
+            count += 1;
+        }
+        count
+    }
+
+    fn pop_first(
+        &self,
+        timeout: Option<Duration>,
+    ) -> (Option<Message>, MutexGuard<'_, EndpointState>) {
         // A timeout too long to represent is the same as none.
         let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
         let mut state = lock(&self.state);
@@ -191,10 +217,10 @@ impl Endpoint {
             let now = Instant::now();
             let arrival = state.queue.front().map(|(arrival, _)| *arrival);
             if arrival.is_some_and(|a| a <= now) {
-                return state.queue.pop_front().map(|(_, msg)| msg);
+                return (state.queue.pop_front().map(|(_, msg)| msg), state);
             }
             if deadline.is_some_and(|d| d <= now) {
-                return None;
+                return (None, state);
             }
             state = match [arrival, deadline].into_iter().flatten().min() {
                 Some(wake) => {
@@ -406,6 +432,22 @@ impl Bus for VirtualBus {
         self.filters.recv(timeout, |t| Ok(self.endpoint.pop(t)))
     }
 
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                Ok(self.endpoint.pop_batch(m, max, t))
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(BusStats::new().with_rx_dropped(self.dropped()))
+    }
+
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {
         self.filters.set(filters, false);
         Ok(())
@@ -520,6 +562,7 @@ mod tests {
             a.send(&frame(n), None).unwrap();
         }
         assert_eq!(b.dropped(), 3);
+        assert_eq!(b.stats().unwrap().rx_dropped, Some(3));
         assert_eq!(b.recv(NOW).unwrap().unwrap().frame, frame(3));
         assert_eq!(b.recv(NOW).unwrap().unwrap().frame, frame(4));
         assert!(b.recv(NOW).unwrap().is_none());

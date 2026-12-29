@@ -285,7 +285,8 @@ impl GsUsbConfig {
         let mut info = BusInfo::new(name, channel.port.channel.to_string(), protocol)
             .with_bitrate(bitrate(limits.clock, nominal))
             .with_capabilities(capabilities)
-            .with_device(found.describe("gs_usb adapter"));
+            .with_device(found.describe("gs_usb adapter"))
+            .with_firmware(version.to_string());
         info.data_bitrate = data.map(|data| bitrate(limits.clock, data));
         Ok((self.channel, channel, info))
     }

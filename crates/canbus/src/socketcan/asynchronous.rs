@@ -8,8 +8,8 @@ use tokio::io::unix::AsyncFd;
 
 use super::{QUEUE_FULL_PAUSE, Sent, SocketCanBus};
 use crate::{
-    AsyncBus, Bus as _, BusInfo, BusState, CyclicTask, Error, ErrorKind, Filter, Frame, Message,
-    Result,
+    AsyncBus, Bus as _, BusInfo, BusState, BusStats, CyclicTask, Error, ErrorKind, Filter, Frame,
+    Message, Result,
 };
 
 /// What to watch the socket for. Errors are separate: when the interface goes away, the
@@ -82,6 +82,34 @@ impl AsyncBus for AsyncSocketCanBus {
                 None => ready.clear_ready(),
             }
         }
+    }
+
+    async fn recv_batch(&self, messages: &mut Vec<Message>, max: usize) -> Result<usize> {
+        let bus = self.bus();
+        loop {
+            let ready = self.fd.ready(Interest::READABLE | Interest::ERROR).await;
+            let mut ready = ready.map_err(|e| bus.failed("receiving", e))?;
+            // Doesn't wait. Nothing is awaited after it, so none can get lost.
+            let mut waiting = max > 0;
+            let now = Some(Duration::ZERO);
+            let count = bus
+                .filters
+                .recv_batch(messages, max, now, |messages, max, _| {
+                    let count = bus.try_receive_batch(messages, max)?;
+                    waiting = count == max;
+                    Ok(count)
+                })?;
+            if count > 0 || max == 0 {
+                return Ok(count);
+            }
+            if !waiting {
+                ready.clear_ready();
+            }
+        }
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        self.bus().stats()
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

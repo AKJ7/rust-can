@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use crate::{
     Bus, BusExt as _, Capabilities, DataFrame, Direction, ErrorClass, ErrorFrame, ErrorKind,
-    FdFrame, Filter, Frame, Periodic, Protocol, id,
+    FdFrame, Filter, Frame, Message, Periodic, Protocol, id,
 };
 
 #[cfg(feature = "tokio")]
@@ -138,6 +138,60 @@ pub fn recv_polls(h: &impl Harness) {
         );
         thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// `recv_batch` receives the same messages as `recv`, in the same order, also when the two
+/// alternate and with filters. It waits only for the first, and never gives more than asked.
+pub fn batches(h: &impl Harness) {
+    let (a, b) = (h.open(false), h.open(false));
+    let mut messages = Vec::new();
+    let start = Instant::now();
+    let nothing = b.recv_batch(&mut messages, 10, Some(Duration::from_millis(50)));
+    assert_eq!(nothing.expect("recv_batch failed"), 0);
+    assert!(
+        start.elapsed() >= Duration::from_millis(40),
+        "recv_batch didn't wait"
+    );
+
+    let sent: Vec<Frame> = (0..60u16)
+        .map(|i| std_frame(0x100 + i, &i.to_le_bytes()))
+        .collect();
+    let send_all = || {
+        for frame in &sent {
+            a.send(frame, Some(ARRIVAL_TIMEOUT)).expect("send failed");
+        }
+    };
+    let receive = |messages: &mut Vec<Message>, count: usize| {
+        while messages.len() < count {
+            let before = messages.len();
+            let max = (count - before).min(7);
+            let new = b
+                .recv_batch(messages, max, Some(ARRIVAL_TIMEOUT))
+                .expect("recv_batch failed");
+            assert_ne!(new, 0, "a frame did not arrive");
+            assert_eq!(messages.len() - before, new, "a wrong count");
+            assert!(new <= max, "asked for {max}, got {new}");
+            if messages.len() < count {
+                let msg = b.recv(Some(ARRIVAL_TIMEOUT)).expect("recv failed");
+                messages.push(msg.expect("a frame did not arrive"));
+            }
+        }
+    };
+    send_all();
+    receive(&mut messages, sent.len());
+    let got: Vec<Frame> = messages.drain(..).map(|m| m.frame).collect();
+    assert_eq!(got, sent, "frames received in batches");
+
+    b.set_filters(&[Filter::standard(0x101, 0x701)])
+        .expect("set_filters failed");
+    send_all();
+    receive(&mut messages, sent.len() / 2);
+    let got: Vec<Frame> = messages.drain(..).map(|m| m.frame).collect();
+    let odd: Vec<Frame> = sent.iter().skip(1).step_by(2).cloned().collect();
+    assert_eq!(got, odd, "filtered frames received in batches");
+    let rest = b.recv_batch(&mut messages, 10, Some(Duration::from_millis(100)));
+    assert_eq!(rest.expect("recv_batch failed"), 0, "{messages:?}");
+    b.stats().expect("stats failed");
 }
 
 /// Filters pass only matching identifiers of the right format; no filters pass
@@ -366,6 +420,7 @@ pub fn run_all(h: &impl Harness) {
     send_and_receive(h);
     recv_times_out(h);
     recv_polls(h);
+    batches(h);
     filters(h);
     own_messages(h);
     fd_frames(h);
@@ -386,8 +441,8 @@ macro_rules! conformance_tests {
             use super::*;
 
             $crate::conformance_tests!(@tests $harness;
-                send_and_receive, recv_times_out, recv_polls, filters, own_messages, fd_frames,
-                error_frames_are_not_sent, concurrent_send_and_receive, iterates, periodic, close);
+                send_and_receive, recv_times_out, recv_polls, batches, filters, own_messages,
+                fd_frames,                error_frames_are_not_sent, concurrent_send_and_receive, iterates, periodic, close);
         }
     };
     (@tests $harness:expr; $($check:ident),*) => {

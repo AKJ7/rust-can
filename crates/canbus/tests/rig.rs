@@ -127,6 +127,7 @@ mod conformance {
         suite::send_and_receive(&channels);
         suite::recv_times_out(&channels);
         suite::recv_polls(&channels);
+        suite::batches(&channels);
         suite::filters(&channels);
         suite::own_messages(&channels);
         suite::fd_frames(&channels);

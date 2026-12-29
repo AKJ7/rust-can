@@ -371,6 +371,8 @@ fn message(bytes: &[u8]) -> Result<Message> {
 }
 
 impl Driver for Nixnet {
+    const TELLS_LOSSES: bool = true;
+
     fn write(&self, frame: &Outgoing) -> Result<bool> {
         let mut bytes = [0; HEADER + 64];
         let id = frame.id | flags(&[(frame.extended, EXTENDED)]);
@@ -414,7 +416,7 @@ impl Driver for Nixnet {
                 )
             };
             if status == INPUT_LOST {
-                return Err(messages_lost());
+                return Ok(Reading::Lost(messages_lost()));
             }
             if status != TIMEOUT {
                 self.api

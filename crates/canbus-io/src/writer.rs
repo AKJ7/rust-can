@@ -2,11 +2,11 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Read as _, Seek as _, SeekFrom, Write};
 use std::path::Path;
 
 use canbus_core::lin::LinMessage;
-use canbus_core::{Channel, Error, ErrorKind, Listener, Message, Result};
+use canbus_core::{Channel, Error, ErrorKind, Listener, Message, Result, Timestamp};
 
 use crate::Format;
 use crate::reader::failed;
@@ -128,8 +128,6 @@ impl Sink {
     /// Replaces a part of the output, if it is a file.
     #[cfg(any(feature = "blf", feature = "mf4"))]
     fn replace(&mut self, at: u64, bytes: &[u8]) -> io::Result<()> {
-        use io::{Seek as _, SeekFrom};
-
         if let Self::File(w) = self {
             w.seek(SeekFrom::Start(at))?;
             w.write_all(bytes)?;
@@ -211,23 +209,126 @@ impl LogWriter {
         Self::create_file(path, format, crate::is_gz(path), options)
     }
 
+    /// Goes on with a file, or creates it if it doesn't exist or is empty. The extension says
+    /// the format, which can be candump, CSV, the printer's, BLF or `SQLite`.
+    ///
+    /// Messages in a BLF file have times since its start, so earlier ones get the time of
+    /// the start.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`create`](crate::create), [`ErrorKind::Unsupported`] for other formats, and
+    /// [`ErrorKind::InvalidInput`] if the file is no BLF file although its extension says so.
+    pub fn append(path: impl AsRef<Path>, options: WriteOptions) -> Result<Self> {
+        let path = path.as_ref();
+        let (format, compressed) = Format::from_path(path)?;
+        Self::append_file(path, format, compressed, options)
+    }
+
+    /// Goes on with a file of this format, whatever its extension. It is compressed if the
+    /// extension is `gz`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`LogWriter::append`].
+    pub fn append_as(
+        path: impl AsRef<Path>,
+        format: Format,
+        options: WriteOptions,
+    ) -> Result<Self> {
+        let path = path.as_ref();
+        Self::append_file(path, format, crate::is_gz(path), options)
+    }
+
+    fn append_file(
+        path: &Path,
+        format: Format,
+        compressed: bool,
+        options: WriteOptions,
+    ) -> Result<Self> {
+        check_file(format, compressed)?;
+        #[cfg(feature = "sqlite")]
+        if format == Format::Sqlite {
+            let name = path.display().to_string();
+            let writer = Box::new(crate::sqlite::Writer::open(path, &name)?);
+            return Ok(Self::with_body(Body::Sqlite(writer), Sink::Nothing, name));
+        }
+        if !matches!(
+            format,
+            Format::Candump | Format::Csv | Format::Printer | Format::Blf
+        ) {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                format!(
+                    "{format:?} files can't be continued, only candump, CSV, text, BLF and SQLite"
+                ),
+            ));
+        }
+        let size = std::fs::metadata(path).map_or(0, |m| m.len());
+        if size == 0 {
+            return Self::create_file(path, format, compressed, options);
+        }
+        let name = path.display().to_string();
+        let failed = |e| failed(&name, "can't continue it", e);
+        // Not in the append mode of the system, which can't replace a header.
+        let mut file = File::options()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(failed)?;
+        #[cfg(feature = "blf")]
+        if format == Format::Blf {
+            let writer = continue_blf(&mut file, size, options).map_err(failed)?;
+            let writer = writer.ok_or_else(|| {
+                Error::new(
+                    ErrorKind::InvalidInput,
+                    format!("{name}: can't continue it, as its header is not that of a BLF file"),
+                )
+            })?;
+            let sink = Sink::File(BufWriter::new(file));
+            let mut writer = Self::with_body(Body::Blf(Box::new(writer)), sink, name);
+            writer.written = size;
+            return Ok(writer);
+        }
+        let mut last = *b"\n";
+        if !compressed {
+            file.seek(SeekFrom::End(-1)).map_err(failed)?;
+            file.read_exact(&mut last).map_err(failed)?;
+        }
+        file.seek(SeekFrom::End(0)).map_err(failed)?;
+        let sink = Self::file_sink(file, compressed, &options);
+        let mut writer = Self::with_name(format, sink, options, name)?;
+        #[allow(irrefutable_let_patterns)] // depends on the features
+        if let Body::Text { header_written, .. } = &mut writer.body {
+            *header_written = true;
+        }
+        if last != *b"\n" {
+            // The last line is not complete. The next one is not to be a part of it.
+            writer.out.push(b'\n');
+        }
+        writer.written = size;
+        Ok(writer)
+    }
+
+    fn file_sink(file: File, compressed: bool, options: &WriteOptions) -> Sink {
+        #[cfg(feature = "gz")]
+        if compressed {
+            let encoder = flate2::write::GzEncoder::new(file, options.level());
+            return Sink::Gz(BufWriter::new(encoder));
+        }
+        // Not used without gz.
+        let _ = (compressed, options);
+        Sink::File(BufWriter::new(file))
+    }
+
     fn create_file(
         path: &Path,
         format: Format,
         compressed: bool,
         options: WriteOptions,
     ) -> Result<Self> {
-        if compressed && !cfg!(feature = "gz") {
-            return Err(no_gz());
-        }
         // Before a file that exists is replaced.
-        check_format(format)?;
-        if compressed && matches!(format, Format::Blf | Format::Mf4 | Format::Sqlite) {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                format!("{format:?} files can't be written as .gz"),
-            ));
-        }
+        check_file(format, compressed)?;
         let name = path.display().to_string();
         #[cfg(feature = "sqlite")]
         if format == Format::Sqlite {
@@ -235,14 +336,7 @@ impl LogWriter {
             return Ok(Self::with_body(Body::Sqlite(writer), Sink::Nothing, name));
         }
         let file = File::create(path).map_err(|e| failed(&name, "can't create it", e))?;
-        let sink = match compressed {
-            #[cfg(feature = "gz")]
-            true => Sink::Gz(BufWriter::new(flate2::write::GzEncoder::new(
-                file,
-                options.level(),
-            ))),
-            _ => Sink::File(BufWriter::new(file)),
-        };
+        let sink = Self::file_sink(file, compressed, &options);
         Self::with_name(format, sink, options, name)
     }
 
@@ -364,6 +458,40 @@ impl LogWriter {
         };
         // Not used without BLF.
         let _ = msg;
+        self.put_result(result)
+    }
+
+    /// Writes text that is no message, such as what the user did. ASC files have it as a
+    /// line, and BLF files as a marker, in UTF-8. Text that looks like a message is read as
+    /// one from an ASC file.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] for other formats, and [`ErrorKind::Operation`] if writing
+    /// fails.
+    pub fn write_event(&mut self, text: &str, time: Timestamp) -> Result<()> {
+        let result = match &mut self.body {
+            Body::Text {
+                encoder,
+                header_written,
+            } => {
+                let mut line = String::new();
+                if !*header_written {
+                    encoder.header(&mut line, Some(time.as_nanos()));
+                }
+                encoder.event(&mut line, time.as_nanos(), text).map(|()| {
+                    *header_written = true;
+                    self.out.extend_from_slice(line.as_bytes());
+                })
+            }
+            #[cfg(feature = "blf")]
+            Body::Blf(writer) => {
+                writer.event(&mut self.out, time, text);
+                Ok(())
+            }
+            #[allow(unreachable_patterns)] // depends on the features
+            _ => Err("only ASC and BLF files hold events"),
+        };
         self.put_result(result)
     }
 
@@ -508,6 +636,37 @@ pub(crate) fn no_gz() -> Error {
         ErrorKind::Unsupported,
         "compressed files need the `gz` feature of rust-can-io",
     )
+}
+
+/// Refuses a file that can't be written.
+fn check_file(format: Format, compressed: bool) -> Result<()> {
+    if compressed && !cfg!(feature = "gz") {
+        return Err(no_gz());
+    }
+    check_format(format)?;
+    if compressed && matches!(format, Format::Blf | Format::Mf4 | Format::Sqlite) {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            format!("{format:?} files can't be written as .gz"),
+        ));
+    }
+    Ok(())
+}
+
+/// A writer for the end of this file, which is at its end then. `None` if it is no BLF file.
+#[cfg(feature = "blf")]
+fn continue_blf(
+    file: &mut File,
+    size: u64,
+    options: WriteOptions,
+) -> io::Result<Option<crate::blf::Writer>> {
+    let mut header = [0; 144];
+    if size < header.len() as u64 {
+        return Ok(None);
+    }
+    file.read_exact(&mut header)?;
+    file.seek(SeekFrom::End(0))?;
+    Ok(crate::blf::Writer::append(options, &header, size))
 }
 
 /// Refuses a format whose feature is not there.

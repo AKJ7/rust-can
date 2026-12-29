@@ -30,8 +30,9 @@ fn talks_to_j2534(program: &str) {
     let library = PrivateLibrary::new("sim_j2534");
     let config = j2534(&library, program);
     let bus = open(config.clone()).unwrap();
-    let device = bus.info().device.clone().unwrap();
-    assert!(device.ends_with("firmware 1.17, driver 3.02"), "{device}");
+    let info = bus.info();
+    let versions = (info.firmware.as_deref(), info.driver.as_deref());
+    assert_eq!(versions, (Some("1.17"), Some("3.02")));
     for len in 0..=8u8 {
         let frame = frame(0x18DA_F110, &vec![0xA0 | len; len.into()]);
         bus.send(&frame, LONG).unwrap();

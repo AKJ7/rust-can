@@ -7,7 +7,7 @@ use std::net::TcpStream;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::{Error, ErrorKind, Frame, Message, Result};
+use crate::{BusStats, Error, ErrorKind, Frame, Message, Result};
 
 /// Received messages kept. When full, the oldest is dropped.
 const RX_QUEUE_SIZE: usize = 65_536;
@@ -32,7 +32,8 @@ struct QueueState<F> {
     messages: VecDeque<Result<Message<F>>>,
     /// Why no more will arrive.
     closed: Option<String>,
-    overflowed: bool,
+    /// Messages that there was no room for.
+    dropped: u64,
 }
 
 impl<F> Queue<F> {
@@ -42,7 +43,7 @@ impl<F> Queue<F> {
             state: Mutex::new(QueueState {
                 messages: VecDeque::new(),
                 closed: None,
-                overflowed: false,
+                dropped: 0,
             }),
             ready: Condvar::new(),
         }
@@ -60,18 +61,24 @@ impl<F> Queue<F> {
     fn put(&self, msg: Result<Message<F>>) {
         let mut state = lock(&self.state);
         if state.messages.len() >= RX_QUEUE_SIZE {
-            state.messages.pop_front();
-            if !state.overflowed {
+            if state.dropped == 0 {
                 log::warn!(
                     "{}: the receive queue is full, dropping the oldest messages",
                     self.interface
                 );
-                state.overflowed = true;
+            }
+            if let Some(Ok(_)) = state.messages.pop_front() {
+                state.dropped += 1;
             }
         }
         state.messages.push_back(msg);
         drop(state);
         self.ready.notify_one();
+    }
+
+    /// How many messages were dropped because the program was too slow.
+    pub(crate) fn stats(&self) -> BusStats {
+        BusStats::new().with_rx_dropped(lock(&self.state).dropped)
     }
 
     pub(crate) fn close(&self, why: String) {
@@ -88,12 +95,37 @@ impl<F> Queue<F> {
 
     /// Messages received before the connection closed are still returned.
     pub(crate) fn pop(&self, timeout: Option<Duration>) -> Result<Option<Message<F>>> {
+        self.pop_first(timeout).map(|(first, _)| first)
+    }
+
+    /// Adds what is there to `messages`, at most `max`, once there is something. For
+    /// `Bus::recv_batch`, so `max` isn't 0.
+    pub(crate) fn pop_batch(
+        &self,
+        messages: &mut Vec<Message<F>>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        let (Some(first), mut state) = self.pop_first(timeout)? else {
+            return Ok(0);
+        };
+        messages.push(first);
+        let mut count = 1;
+        // An error is left for the next call.
+        while count < max && matches!(state.messages.front(), Some(Ok(_))) {
+            messages.extend(state.messages.pop_front().and_then(Result::ok));
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    fn pop_first(&self, timeout: Option<Duration>) -> Result<Popped<'_, F>> {
         // A timeout too long to represent is the same as none.
         let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
         let mut state = lock(&self.state);
         loop {
             if let Some(msg) = state.messages.pop_front() {
-                return msg.map(Some);
+                return msg.map(|msg| (Some(msg), state));
             }
             if let Some(why) = &state.closed {
                 return Err(Error::new(ErrorKind::Closed, why.clone()));
@@ -101,11 +133,14 @@ impl<F> Queue<F> {
             let in_time;
             (state, in_time) = wait_until(&self.ready, state, deadline);
             if !in_time {
-                return Ok(None);
+                return Ok((None, state));
             }
         }
     }
 }
+
+/// The first message in a queue, and the queue, which is still locked.
+type Popped<'a, F> = (Option<Message<F>>, MutexGuard<'a, QueueState<F>>);
 
 /// Something to write to whose timeout can be set.
 pub(crate) trait Output: Write + Send {

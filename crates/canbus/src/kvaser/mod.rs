@@ -36,8 +36,8 @@ use std::time::{Duration, Instant};
 use crate::detect::{self, DetectOptions, Detected};
 use crate::vendor::{self, Clock, RawFrame, Reading, Receiver, lock};
 use crate::{
-    Bus, BusConfig, BusInfo, BusState, Capabilities, Channel, Direction, Error, ErrorClass,
-    ErrorFrame, ErrorKind, Filter, Frame, IdExt as _, Message, Options, Protocol,
+    Bus, BusConfig, BusInfo, BusState, BusStats, Capabilities, Channel, Direction, Error,
+    ErrorClass, ErrorFrame, ErrorKind, Filter, Frame, IdExt as _, Message, Options, Protocol,
     ProtocolViolation, Result, Samples, SoftwareFilters, Timestamp, Timing,
 };
 use sys::{Driver, Handle, Params, Received, Status};
@@ -472,6 +472,8 @@ impl KvaserBus {
             .adapter(index)
             .ok()
             .map(|a| format!("{}, S/N {} (#{})", a.name, a.serial, a.number));
+        info.firmware = driver.firmware(index).ok();
+        info.driver = library_version(driver).map(|v| format!("CANlib {v}"));
         Ok(Self {
             info,
             driver,
@@ -608,6 +610,22 @@ impl Bus for KvaserBus {
             .recv(timeout, |t| self.receiver.recv(t, |wait| self.read(wait)))
     }
 
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.receiver.recv_batch(m, max, t, |wait| self.read(wait))
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(self.receiver.stats())
+    }
+
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {
         self.filters.set(filters, false);
         Ok(())
@@ -705,10 +723,13 @@ pub(crate) fn detect(_: &DetectOptions) -> Result<Vec<Detected>> {
 /// The library, and its version.
 pub(crate) fn check() -> Result<String> {
     let driver = Driver::load(None)?;
-    let version = driver
-        .version()
-        .map_or_else(String::new, |[major, minor]| format!("{major}.{minor}"));
+    let version = library_version(driver).unwrap_or_default();
     Ok(detect::library(driver.path(), &version))
+}
+
+fn library_version(driver: Driver) -> Option<String> {
+    let [major, minor] = driver.version()?;
+    Some(format!("{major}.{minor}"))
 }
 
 #[cfg(test)]

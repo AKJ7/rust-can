@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
-use canbus_core::{Error, ErrorKind, Message, Result, Timestamp, TimestampSource};
+use canbus_core::{Error, ErrorKind, FrameBatch, Message, Result, Timestamp, TimestampSource};
 
 use crate::Format;
 use crate::text::{Decoder, LineError};
@@ -196,6 +196,23 @@ impl LogReader {
             #[cfg(feature = "sqlite")]
             Source::Sqlite(_) => self.skipped,
         }
+    }
+
+    /// Reads up to `max` messages, and adds them to the end of a batch. Returns how many there
+    /// were; 0 means that the file has ended.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Operation`] if reading fails. What was read before that has been added to
+    /// the batch, and nothing follows.
+    pub fn read_batch(&mut self, batch: &mut FrameBatch, max: usize) -> Result<usize> {
+        for count in 0..max {
+            match self.next() {
+                Some(msg) => batch.push(&msg?),
+                None => return Ok(count),
+            }
+        }
+        Ok(max)
     }
 
     /// How many objects of a BLF file were passed over so far because they are no CAN

@@ -112,3 +112,30 @@ fn errors_on_the_bus() {
     let received = bus.recv(LONG).unwrap().unwrap().frame;
     assert!(matches!(received, Frame::Error(_)));
 }
+
+#[test]
+fn both_kinds_of_frames_stay_in_order() {
+    let adapters = Adapters::new(KIND, true);
+    let (a, b) = (adapters.bus(), adapters.bus());
+    let frames: Vec<Frame> = (0..200_u8)
+        .map(|i| {
+            let id = canbus::id::standard(i.into()).unwrap();
+            if i % 3 == 0 {
+                canbus::FdFrame::new(id, &[i; 12]).unwrap().into()
+            } else {
+                canbus::DataFrame::new(id, &[i]).unwrap().into()
+            }
+        })
+        .collect();
+    for frame in &frames {
+        a.send(frame, LONG).unwrap();
+        // The adapter's clock counts microseconds.
+        std::thread::sleep(std::time::Duration::from_micros(2));
+    }
+    let mut messages = Vec::new();
+    while messages.len() < frames.len() {
+        assert_ne!(b.recv_batch(&mut messages, 1000, LONG).unwrap(), 0);
+    }
+    let received: Vec<Frame> = messages.into_iter().map(|m| m.frame).collect();
+    assert_eq!(received, frames);
+}

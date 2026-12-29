@@ -3,6 +3,7 @@
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::time::Duration;
 
 use crate::error::{Error, ErrorKind, Result};
@@ -84,6 +85,10 @@ pub struct BusInfo {
     pub capabilities: Capabilities,
     /// Which adapter it is, such as its name and serial number, when the driver tells.
     pub device: Option<String>,
+    /// The version of the adapter's firmware, when the driver tells.
+    pub firmware: Option<String>,
+    /// The driver and its version, when it tells.
+    pub driver: Option<String>,
 }
 
 impl BusInfo {
@@ -101,6 +106,8 @@ impl BusInfo {
             data_bitrate: None,
             capabilities: Capabilities::empty(),
             device: None,
+            firmware: None,
+            driver: None,
         }
     }
 
@@ -132,6 +139,20 @@ impl BusInfo {
         self
     }
 
+    /// With the version of the adapter's firmware.
+    #[must_use]
+    pub fn with_firmware(mut self, version: impl Into<String>) -> Self {
+        self.firmware = Some(version.into());
+        self
+    }
+
+    /// With the driver and its version.
+    #[must_use]
+    pub fn with_driver(mut self, driver: impl Into<String>) -> Self {
+        self.driver = Some(driver.into());
+        self
+    }
+
     /// Whether this bus can send the frame: error frames are never sent, and the
     /// frame's protocol must not be newer than the bus's.
     ///
@@ -156,6 +177,45 @@ impl BusInfo {
             ));
         }
         Ok(())
+    }
+}
+
+/// What was lost on the way to the program, counted since the bus was opened. From
+/// [`Bus::stats`].
+///
+/// Each number is `None` if the bus can't tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub struct BusStats {
+    /// Received frames that the operating system, or this crate, dropped because the program
+    /// didn't take them in time.
+    pub rx_dropped: Option<u64>,
+    /// How often the driver or adapter said that it lost frames. It doesn't say how many, so
+    /// each stands for one or more. Receiving reports each as an error too.
+    pub rx_overruns: Option<u64>,
+}
+
+impl BusStats {
+    /// Nothing is known.
+    pub const fn new() -> Self {
+        Self {
+            rx_dropped: None,
+            rx_overruns: None,
+        }
+    }
+
+    /// With the number of dropped frames.
+    #[must_use]
+    pub const fn with_rx_dropped(mut self, frames: u64) -> Self {
+        self.rx_dropped = Some(frames);
+        self
+    }
+
+    /// With the number of overruns.
+    #[must_use]
+    pub const fn with_rx_overruns(mut self, overruns: u64) -> Self {
+        self.rx_overruns = Some(overruns);
+        self
     }
 }
 
@@ -229,6 +289,44 @@ pub trait Bus: Send + Sync {
     /// [`ErrorKind::Operation`] for driver errors, [`ErrorKind::Closed`] if the bus
     /// was closed underneath (for example, a USB adapter was unplugged).
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>>;
+
+    /// Receives several messages at once: waits at most `timeout` for the first, then takes
+    /// what is already there, up to `max`. Adds them to the end of `messages`, and returns how
+    /// many there were. 0 means that the timeout ran out.
+    ///
+    /// This is the same as calling [`Bus::recv`] often, and the default does so. Backends
+    /// that can get many messages from their driver at a time do it faster. The two can be
+    /// mixed.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Bus::recv`]. What was received before the error has been added to
+    /// `messages` even so.
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        let mut timeout = timeout;
+        for count in 0..max {
+            match self.recv(timeout)? {
+                Some(msg) => messages.push(msg),
+                None => return Ok(count),
+            }
+            timeout = Some(Duration::ZERO);
+        }
+        Ok(max)
+    }
+
+    /// What was lost since the bus was opened. The default knows nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Operation`] if the driver fails to report it.
+    fn stats(&self) -> Result<BusStats> {
+        Ok(BusStats::new())
+    }
 
     /// Replaces the receive filters. An empty list receives everything.
     ///
@@ -315,6 +413,19 @@ impl<B: Bus + ?Sized> Bus for Box<B> {
 
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         (**self).recv(timeout)
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        (**self).recv_batch(messages, max, timeout)
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        (**self).stats()
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

@@ -9,8 +9,8 @@ use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 
 use crate::{
-    AsyncBus, Bus, BusConfig, BusInfo, BusState, CyclicTask, DynAsyncBus, Error, ErrorKind, Filter,
-    Frame, Message, Result, SoftwareFilters,
+    AsyncBus, Bus, BusConfig, BusInfo, BusState, BusStats, CyclicTask, DynAsyncBus, Error,
+    ErrorKind, Filter, Frame, Message, Result, SoftwareFilters,
 };
 
 /// How long a blocking call lasts before it looks whether it is still wanted.
@@ -152,6 +152,10 @@ impl<B: Bus + 'static> AsyncBus for Threaded<B> {
                 None => return Err(Error::new(ErrorKind::Closed, "the bus has closed")),
             }
         }
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        self.bus.stats()
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

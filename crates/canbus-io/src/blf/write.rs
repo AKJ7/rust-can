@@ -9,8 +9,8 @@ use flate2::write::ZlibEncoder;
 
 use super::{
     BASE_HEADER_SIZE, CAN_ERROR_EXT, CAN_FD_MESSAGE, CAN_MESSAGE, EARLIEST, FD_BRS, FD_EDL, FD_ESI,
-    FILE_HEADER_SIZE, FLAG_REMOTE, FLAG_TX, Header, ID_EXTENDED, LOG_CONTAINER, NOT_COMPRESSED,
-    OBJECT_HEADER_SIZE, OBJECT_SIGNATURE, TIME_NANOS, ZLIB,
+    FILE_HEADER_SIZE, FILE_HEADER_USED, FLAG_REMOTE, FLAG_TX, GLOBAL_MARKER, Header, ID_EXTENDED,
+    LOG_CONTAINER, NOT_COMPRESSED, OBJECT_HEADER_SIZE, OBJECT_SIGNATURE, TIME_NANOS, ZLIB,
 };
 use crate::WriteOptions;
 use crate::text::raw_id;
@@ -40,6 +40,50 @@ impl Writer {
             started: false,
             pending: Vec::new(),
         }
+    }
+
+    /// Goes on with a file that has this header and is `size` bytes long. `None` if it is
+    /// no header that can be updated later.
+    pub(crate) fn append(
+        options: WriteOptions,
+        header: &[u8; FILE_HEADER_SIZE as usize],
+        size: u64,
+    ) -> Option<Self> {
+        let (mut header, header_size) = Header::decode(header.first_chunk::<FILE_HEADER_USED>()?)?;
+        if header_size != usize::from(FILE_HEADER_SIZE) {
+            return None;
+        }
+        // If it has no start time, the times in it are since the epoch.
+        header
+            .start
+            .get_or_insert(Timestamp::from_nanos(0, TimestampSource::Unknown));
+        header.file_size = size;
+        Some(Self {
+            header,
+            started: true,
+            ..Self::new(options)
+        })
+    }
+
+    /// Adds text as a marker, in the place where python-can puts it.
+    pub(crate) fn event(&mut self, out: &mut Vec<u8>, time: Timestamp, text: &str) {
+        const MARKER: &[u8] = b"rust-can";
+        let small = |n: usize| u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes();
+        let mut body = Vec::with_capacity(48 + text.len() + MARKER.len());
+        // The type of the event that it belongs to, then the colours of text and background.
+        body.extend(0u32.to_le_bytes());
+        body.extend(0x00FF_FFFFu32.to_le_bytes());
+        body.extend(0x00FF_3300u32.to_le_bytes());
+        // Whether it can be moved.
+        body.extend([0; 4]);
+        // The group's name, the marker's name, and a description.
+        body.extend(small(text.len()));
+        body.extend(small(MARKER.len()));
+        body.extend(small(0));
+        body.extend([0; 12]);
+        body.extend(text.as_bytes());
+        body.extend(MARKER);
+        self.object(out, GLOBAL_MARKER, time, &body);
     }
 
     /// Adds a message, and to `out` what is ready to be written.
@@ -108,6 +152,9 @@ impl Writer {
         self.pending.extend([0; 4]);
         self.pending.extend(time.to_le_bytes());
         self.pending.extend(body);
+        // As in `container`.
+        let padding = body.len() % 4;
+        self.pending.resize(self.pending.len() + padding, 0);
         self.header.objects = self.header.objects.saturating_add(1);
         while self.pending.len() >= CONTAINER {
             self.container(out);

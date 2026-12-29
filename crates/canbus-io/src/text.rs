@@ -45,6 +45,12 @@ pub(crate) trait Encoder: Send {
     /// Adds a message, unless the format can't hold it: then the error says why.
     fn message(&mut self, out: &mut String, msg: &Message) -> Result<(), &'static str>;
 
+    /// Adds text that is no message.
+    fn event(&mut self, out: &mut String, time: u64, text: &str) -> Result<(), &'static str> {
+        let _ = (out, time, text);
+        Err("only ASC and BLF files hold events")
+    }
+
     /// Adds what comes before the first message.
     fn header(&mut self, out: &mut String, start: Option<u64>) {
         let _ = (out, start);

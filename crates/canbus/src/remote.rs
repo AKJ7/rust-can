@@ -46,9 +46,9 @@ use tungstenite::Message as WsMessage;
 use crate::detect::{DetectOptions, Detected};
 use crate::wire::{Queue, lock};
 use crate::{
-    Bus, BusConfig, BusInfo, BusState, Capabilities, DataFrame, Direction, Error, ErrorFrame,
-    ErrorKind, FdFrame, Filter, Frame, IdExt as _, Message, Options, Protocol, RemoteFrame, Result,
-    SoftwareFilters, Timestamp, TimestampSource, id,
+    Bus, BusConfig, BusInfo, BusState, BusStats, Capabilities, DataFrame, Direction, Error,
+    ErrorFrame, ErrorKind, FdFrame, Filter, Frame, IdExt as _, Message, Options, Protocol,
+    RemoteFrame, Result, SoftwareFilters, Timestamp, TimestampSource, id,
 };
 
 const NAME: &str = "canexplorer_remote";
@@ -525,6 +525,22 @@ impl Bus for RemoteBus {
 
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         self.filters.recv(timeout, |t| self.shared.queue.pop(t))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.shared.queue.pop_batch(m, max, t)
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(self.shared.queue.stats())
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

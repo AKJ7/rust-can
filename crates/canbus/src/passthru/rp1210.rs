@@ -31,8 +31,8 @@ use super::{Batch, Inbox, Raw, common_options, parts};
 use crate::detect::{DetectOptions, Detected};
 use crate::vendor::{self, DEFAULT_BITRATE, lock};
 use crate::{
-    Bus, BusConfig, BusInfo, Capabilities, Error, ErrorKind, Filter, Frame, Message, Options,
-    Protocol, Result, SoftwareFilters,
+    Bus, BusConfig, BusInfo, BusStats, Capabilities, Error, ErrorKind, Filter, Frame, Message,
+    Options, Protocol, Result, SoftwareFilters,
 };
 use ini::Vendor;
 pub(super) use sys::Api;
@@ -439,6 +439,22 @@ impl Bus for Rp1210Bus {
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         self.filters
             .recv(timeout, |t| self.inbox.recv(t, || self.read()))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.inbox.recv_batch(m, max, t, || self.read())
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(self.inbox.receiver.stats())
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

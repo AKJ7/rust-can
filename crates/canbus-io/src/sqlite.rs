@@ -13,7 +13,7 @@ use rusqlite::{Connection, OpenFlags, params};
 
 use crate::text::{LineError, make_id, micros, raw_id};
 
-const CREATE: &str = "CREATE TABLE messages (ts REAL, arbitration_id INTEGER, extended INTEGER, \
+const CREATE: &str = "CREATE TABLE IF NOT EXISTS messages (ts REAL, arbitration_id INTEGER, extended INTEGER, \
                       remote INTEGER, error INTEGER, dlc INTEGER, data BLOB)";
 const INSERT: &str = "INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?)";
 const SELECT: &str = "SELECT rowid, ts, arbitration_id, extended, remote, error, dlc, data \
@@ -61,6 +61,11 @@ impl Writer {
                 _ => {}
             }
         }
+        Self::open(path, name)
+    }
+
+    /// Goes on with a database, or creates it.
+    pub(crate) fn open(path: &Path, name: &str) -> Result<Self> {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
         let create = || {
             let connection = Connection::open_with_flags(path, flags)?;
@@ -68,7 +73,7 @@ impl Writer {
             Ok(connection)
         };
         Ok(Self {
-            connection: create().map_err(|e| failed(name, "can't create it", e))?,
+            connection: create().map_err(|e| failed(name, "can't open it", e))?,
             pending: 0,
             since: Instant::now(),
             size: 0,

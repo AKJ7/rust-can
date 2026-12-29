@@ -8,6 +8,7 @@
 //! | --- | --- | --- |
 //! | `local_loopback` | true | whether other programs on this computer see what this bus sends |
 //! | `ignore_rx_error_frames` | false | don't receive error frames |
+//! | `receive_buffer` | the system's | bytes of received frames that the kernel keeps for this bus |
 //! | `xl` | false | fail unless the interface supports CAN XL |
 //!
 //! - **CAN FD** is on if the interface has it, whether or not it was asked for. Asking
@@ -22,6 +23,10 @@
 //! - **Timestamps** come from the adapter if it has them, else from the kernel.
 //!   Adapters whose clock doesn't show the time of day are aligned to the kernel's at
 //!   the first frame.
+//! - **Lost frames:** if the program is too slow, the kernel's buffer gets full and it drops
+//!   frames. [`Bus::stats`] counts them, and a [`Notifier`](crate::Notifier) reports them. Each
+//!   frame takes several hundred bytes of the buffer. More than `net.core.rmem_max` needs
+//!   `CAP_NET_ADMIN`.
 //! - **Periodic sending** ([`Periodic`](crate::Periodic)) is done by the kernel's broadcast
 //!   manager. While the interface is down, it skips frames without an error. If another
 //!   program on this computer sends exactly the same frame as a periodic task of this
@@ -35,10 +40,11 @@ mod wire;
 #[cfg(feature = "tokio")]
 mod asynchronous;
 
+use std::fs;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -54,9 +60,9 @@ pub use asynchronous::AsyncSocketCanBus;
 use crate::detect::{self, DetectOptions, Detected};
 use crate::poll::{self, Interest};
 use crate::{
-    Bus, BusConfig, BusInfo, BusState, Capabilities, Channel, CyclicTask, Direction, Error,
-    ErrorKind, Filter, Frame, Message, Options, Protocol, Result, SoftwareFilters, Timestamp,
-    TimestampSource, Timing,
+    Bus, BusConfig, BusInfo, BusState, BusStats, Capabilities, Channel, CyclicTask, Direction,
+    Error, ErrorKind, Filter, Frame, Message, Options, Protocol, Result, SoftwareFilters,
+    Timestamp, TimestampSource, Timing,
 };
 use bcm::BroadcastManager;
 use bitrate::Bitrates;
@@ -66,6 +72,9 @@ const MAX_KERNEL_FILTERS: usize = 512;
 /// How long to wait before trying again when the interface's transmit queue is full.
 /// The kernel has no event for when it has room.
 const QUEUE_FULL_PAUSE: Duration = Duration::from_millis(1);
+
+/// How many frames are received with one system call.
+const FRAMES_PER_CALL: usize = 64;
 
 // From `linux/can/netlink.h`.
 const CAN_STATE_ERROR_WARNING: u32 = 1;
@@ -99,6 +108,8 @@ pub struct SocketCanConfig {
     pub local_loopback: bool,
     /// Whether to receive error frames.
     pub error_frames: bool,
+    /// How many bytes of received frames the kernel keeps. The system's default if `None`.
+    pub receive_buffer: Option<usize>,
 }
 
 impl SocketCanConfig {
@@ -115,6 +126,7 @@ impl SocketCanConfig {
             receive_own_messages: false,
             local_loopback: true,
             error_frames: true,
+            receive_buffer: None,
         }
     }
 }
@@ -144,6 +156,7 @@ impl TryFrom<&BusConfig> for SocketCanConfig {
             receive_own_messages: config.receive_own_messages,
             local_loopback: options.bool("local_loopback")?.unwrap_or(true),
             error_frames: !options.bool("ignore_rx_error_frames")?.unwrap_or(false),
+            receive_buffer: options.int("receive_buffer")?,
             ..Self::new(&config.channel)
         };
         options.finish();
@@ -206,6 +219,8 @@ pub struct SocketCanBus {
     bcm: Option<BroadcastManager>,
     receive_own_messages: bool,
     xl: bool,
+    /// How many frames were dropped, and the kernel's counter then, which can start again.
+    dropped: Mutex<(u64, u32)>,
 }
 
 impl SocketCanBus {
@@ -299,6 +314,7 @@ impl SocketCanBus {
             info.bitrate = details.can.bit_timing.map(|t| t.bitrate);
             info.data_bitrate = details.can.data_bit_timing.map(|t| t.bitrate);
         }
+        info.driver = driver(name);
         Ok(Self {
             info,
             socket,
@@ -310,6 +326,7 @@ impl SocketCanBus {
             bcm,
             receive_own_messages: config.receive_own_messages,
             xl,
+            dropped: Mutex::default(),
         })
     }
 
@@ -332,37 +349,92 @@ impl SocketCanBus {
                 }
                 Err(e) => return Err(self.failed("receiving", e)),
             };
-            let frame = match wire::decode(&buffer[..received.len]) {
-                Some(Ok(frame)) => frame,
-                Some(Err(e)) => {
-                    log::warn!("socketcan: dropped a malformed frame: {e}");
-                    continue;
-                }
-                None => {
-                    log::warn!("socketcan: dropped a frame of {} bytes", received.len);
-                    continue;
-                }
-            };
-            // The kernel only knows the frames of this very socket as its own.
-            let periodic = received.local
-                && !received.own
-                && self
-                    .bcm
-                    .as_ref()
-                    .is_some_and(|bcm| bcm.sent(&frame, received.software));
-            if periodic && !self.receive_own_messages {
-                continue;
+            if let Some(msg) = self.message(&received, &buffer[..received.len]) {
+                return Ok(Some(msg));
             }
-            let direction = if received.own || periodic {
-                Direction::Tx
-            } else {
-                Direction::Rx
-            };
-            return Ok(Some(
-                Message::new(frame, self.timestamp(&received))
-                    .with_channel(self.channel.clone())
-                    .with_direction(direction),
-            ));
+        }
+    }
+
+    /// Adds the messages that are waiting, up to `max`. They have not been filtered.
+    fn try_receive_batch(&self, messages: &mut Vec<Message>, max: usize) -> Result<usize> {
+        let size = if self.xl { sys::XL_MTU } else { sys::FD_MTU };
+        let (start, per_call) = (messages.len(), max.min(FRAMES_PER_CALL));
+        let mut buffers = sys::Buffers::new(per_call, size);
+        loop {
+            let count = messages.len() - start;
+            if count == max {
+                return Ok(count);
+            }
+            let wanted = per_call.min(max - count);
+            let received = buffers.receive(self.socket.as_fd(), wanted, |received, bytes| {
+                messages.extend(self.message(received, bytes));
+            });
+            match received {
+                // Less than there was room for, so that was all.
+                Ok(n) if n < wanted => return Ok(messages.len() - start),
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    let count = messages.len() - start;
+                    return self.check_open().map(|()| count);
+                }
+                Err(e) => return Err(self.failed("receiving", e)),
+            }
+        }
+    }
+
+    /// The message in what was received, unless it is not for the program.
+    fn message(&self, received: &sys::Received, bytes: &[u8]) -> Option<Message> {
+        let frame = match wire::decode(bytes) {
+            Some(Ok(frame)) => frame,
+            Some(Err(e)) => {
+                log::warn!("socketcan: dropped a malformed frame: {e}");
+                return None;
+            }
+            None => {
+                log::warn!("socketcan: dropped a frame of {} bytes", received.len);
+                return None;
+            }
+        };
+        // The kernel only knows the frames of this very socket as its own.
+        let periodic = received.local
+            && !received.own
+            && self
+                .bcm
+                .as_ref()
+                .is_some_and(|bcm| bcm.sent(&frame, received.software));
+        if periodic && !self.receive_own_messages {
+            return None;
+        }
+        let direction = if received.own || periodic {
+            Direction::Tx
+        } else {
+            Direction::Rx
+        };
+        Some(
+            Message::new(frame, self.timestamp(received))
+                .with_channel(self.channel.clone())
+                .with_direction(direction),
+        )
+    }
+
+    /// Receives with `receive` once there is something, which it returns `None` for if not.
+    fn wait_for<T>(
+        &self,
+        timeout: Option<Duration>,
+        mut receive: impl FnMut() -> Result<Option<T>>,
+    ) -> Result<Option<T>> {
+        let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
+        loop {
+            if let Some(received) = receive()? {
+                return Ok(Some(received));
+            }
+            let remaining = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+            let ready = poll::wait(self.as_fd(), Interest::Readable, remaining)
+                .map_err(|e| self.failed("receiving", e))?;
+            if !ready {
+                return Ok(None);
+            }
         }
     }
 
@@ -484,6 +556,15 @@ fn enable_xl(socket: &CanFdSocket, name: &str) -> bool {
 }
 
 fn configure(socket: &CanFdSocket, config: &SocketCanConfig) -> io::Result<()> {
+    if let Some(wanted) = config.receive_buffer {
+        let size = sys::set_receive_buffer(socket.as_fd(), wanted)?;
+        if size < wanted {
+            log::warn!(
+                "socketcan: the receive buffer has {size} bytes, not {wanted}; `sudo sysctl -w \
+                 net.core.rmem_max={wanted}` allows more"
+            );
+        }
+    }
     socket.set_nonblocking(true)?;
     socket.set_loopback(config.local_loopback)?;
     socket.set_recv_own_msgs(config.receive_own_messages)?;
@@ -538,6 +619,15 @@ impl AsFd for SocketCanBus {
     }
 }
 
+/// The interface's driver and the version of Linux, of which it is a part.
+fn driver(interface: &str) -> Option<String> {
+    // Virtual interfaces have no device.
+    let driver = fs::read_link(format!("/sys/class/net/{interface}/device/driver")).ok()?;
+    let driver = driver.file_name()?.to_str()?;
+    let release = fs::read_to_string("/proc/sys/kernel/osrelease").ok()?;
+    Some(format!("{driver}, Linux {}", release.trim()))
+}
+
 impl Bus for SocketCanBus {
     fn info(&self) -> &BusInfo {
         &self.info
@@ -572,18 +662,39 @@ impl Bus for SocketCanBus {
     }
 
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
-        self.filters.recv(timeout, |timeout| {
-            let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
-            loop {
-                if let Some(msg) = self.try_receive()? {
-                    return Ok(Some(msg));
-                }
-                let remaining = deadline.map(|d| d.saturating_duration_since(Instant::now()));
-                let ready = poll::wait(self.as_fd(), Interest::Readable, remaining)
-                    .map_err(|e| self.failed("receiving", e))?;
-                if !ready {
-                    return Ok(None);
-                }
+        self.filters
+            .recv(timeout, |t| self.wait_for(t, || self.try_receive()))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |messages, max, timeout| {
+                let count = self.wait_for(timeout, || {
+                    let count = self.try_receive_batch(messages, max)?;
+                    Ok((count > 0).then_some(count))
+                })?;
+                Ok(count.unwrap_or(0))
+            })
+    }
+
+    /// The frames that the kernel dropped. `None` before Linux 4.12.
+    fn stats(&self) -> Result<BusStats> {
+        let mut dropped = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(match sys::dropped(self.as_fd()) {
+            Ok(counter) => {
+                let (total, last) = &mut *dropped;
+                *total += u64::from(counter.wrapping_sub(*last));
+                *last = counter;
+                BusStats::new().with_rx_dropped(*total)
+            }
+            Err(e) => {
+                log::debug!("socketcan: can't count dropped frames: {e}");
+                BusStats::new()
             }
         })
     }

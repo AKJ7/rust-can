@@ -956,6 +956,8 @@ fn status_frame(status: u8) -> ErrorFrame {
 }
 
 impl Driver for Ixxat {
+    const TELLS_LOSSES: bool = true;
+
     fn write(&self, frame: &Outgoing) -> Result<bool> {
         let message = RawMessage {
             id: frame.id,

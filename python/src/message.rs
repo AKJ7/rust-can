@@ -1,23 +1,62 @@
-//! python-can's `Message` to and from ours.
+//! Messages of Python to and from ours: `rust_can.Message`, and python-can's `can.Message`.
 
 use canbus::{
     Channel, DataFrame, Direction, ErrorClass, ErrorFrame, FdFrame, Frame, FrameError, IdExt as _,
-    Message, RemoteFrame, Timestamp, TimestampSource, id,
+    Message, RemoteFrame, Timestamp, TimestampSource, XlFrame, id,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyByteArray, PyInt, PyString, PyType};
+use pyo3::types::{PyByteArray, PyDict, PyInt, PyString, PyType};
 
-static MESSAGE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+/// Whose messages and exceptions Python gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flavour {
+    /// Those of `rust_can`.
+    Own,
+    /// Those of python-can, for the plugin.
+    PythonCan,
+}
 
-/// A `can.Message`, or `None` for CAN XL frames, which python-can doesn't know.
+impl Flavour {
+    pub(crate) fn new(python_can: bool) -> Self {
+        if python_can {
+            Self::PythonCan
+        } else {
+            Self::Own
+        }
+    }
+
+    /// The class of its messages.
+    fn message(self, py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+        static OWN: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+        static PYTHON_CAN: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+        match self {
+            Self::Own => OWN.import(py, "rust_can.message", "Message"),
+            Self::PythonCan => PYTHON_CAN.import(py, "can", "Message"),
+        }
+    }
+
+    /// The module with its exceptions.
+    pub(crate) fn exceptions(self) -> &'static str {
+        match self {
+            Self::Own => "rust_can.exceptions",
+            Self::PythonCan => "can.exceptions",
+        }
+    }
+}
+
+/// SDU type, VCID, acceptance field, SEC and RRS: the `xl` of a `rust_can.Message`.
+type Xl = (u8, u8, u32, bool, bool);
+
+/// A message of this flavour, or `None` for CAN XL frames, which python-can doesn't know.
 ///
 /// `channel` is for messages that have none. Times are from `start` on, in nanoseconds.
 /// Unless `linux_errors` is set, errors without details have none in Python either, instead
 /// of those that Linux gives them.
 pub(crate) fn to_python<'py>(
     py: Python<'py>,
+    flavour: Flavour,
     msg: &Message,
     channel: &Bound<'py, PyAny>,
     start: u64,
@@ -30,6 +69,7 @@ pub(crate) fn to_python<'py>(
     let (mut remote, mut error, mut fd, mut brs, mut esi) = (false, false, false, false, false);
     let mut dlc = msg.frame.len();
     let details;
+    let mut xl: Option<Xl> = None;
     let mut data = msg.frame.data();
     match &msg.frame {
         Frame::Data(_) => {}
@@ -46,6 +86,16 @@ pub(crate) fn to_python<'py>(
             data = &details;
             dlc = details.len();
         }
+        Frame::Xl(frame) if flavour == Flavour::Own => {
+            id = frame.priority().into();
+            xl = Some((
+                frame.sdt(),
+                frame.vcid(),
+                frame.af(),
+                frame.sec(),
+                frame.rrs(),
+            ));
+        }
         _ => return Ok(None),
     }
     let nanos = msg.timestamp.as_nanos().saturating_sub(start);
@@ -56,23 +106,21 @@ pub(crate) fn to_python<'py>(
         None => channel.clone(),
     };
     // Without names, as it is faster. The order is part of python-can's interface.
-    let class = MESSAGE.import(py, "can", "Message")?;
-    class
-        .call1((
-            timestamp,
-            id,
-            extended,
-            remote,
-            error,
-            channel,
-            dlc,
-            PyByteArray::new(py, data),
-            fd,
-            msg.direction == Direction::Rx,
-            brs,
-            esi,
-        ))
-        .map(Some)
+    let class = flavour.message(py)?;
+    let is_rx = msg.direction == Direction::Rx;
+    let data = PyByteArray::new(py, data);
+    let values = (
+        timestamp, id, extended, remote, error, channel, dlc, data, fd, is_rx, brs, esi,
+    );
+    let result = match xl {
+        None => class.call1(values),
+        Some(xl) => {
+            let kwargs = PyDict::new(py);
+            kwargs.set_item("xl", xl)?;
+            class.call(values, Some(&kwargs))
+        }
+    };
+    result.map(Some)
 }
 
 /// Whether an error frame only says that there was an error.
@@ -81,7 +129,7 @@ fn is_bare(error: &ErrorFrame) -> bool {
     *error == none || *error == ErrorFrame::new(ErrorClass::BUS_ERROR)
 }
 
-/// What a `can.Message` holds.
+/// What a message holds.
 #[allow(clippy::struct_excessive_bools)] // they are python-can's
 #[derive(FromPyObject)]
 pub(crate) struct PythonMessage<'py> {
@@ -97,6 +145,9 @@ pub(crate) struct PythonMessage<'py> {
     is_rx: bool,
     bitrate_switch: bool,
     error_state_indicator: bool,
+    /// python-can's have none.
+    #[pyo3(default)]
+    xl: Option<Xl>,
 }
 
 impl PythonMessage<'_> {
@@ -121,6 +172,12 @@ impl PythonMessage<'_> {
             return Ok(ErrorFrame::from_linux(class, details).into());
         }
         let invalid = |e: FrameError| PyValueError::new_err(e.to_string());
+        if let Some((sdt, vcid, af, sec, rrs)) = self.xl {
+            let priority = u16::try_from(self.arbitration_id).unwrap_or(u16::MAX);
+            let frame = XlFrame::new(priority, &bytes).map_err(invalid)?;
+            let frame = frame.with_sdt(sdt).with_vcid(vcid).with_af(af);
+            return Ok(frame.with_sec(sec).with_rrs(rrs).into());
+        }
         let id = if self.is_extended_id {
             id::extended(self.arbitration_id)
         } else {

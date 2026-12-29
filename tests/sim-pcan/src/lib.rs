@@ -351,6 +351,7 @@ pub unsafe extern "system" fn CAN_GetValue(
     let text = match parameter {
         0x05 => Some("4, 9, 0, 0"),
         0x0E if ADAPTERS.contains(&channel) => Some("PCAN-USB FD"),
+        0x29 if ADAPTERS.contains(&channel) => Some("3.4.2"),
         _ => None,
     };
     if let Some(text) = text {

@@ -9,7 +9,7 @@ use std::time::Duration;
 use canbus::{Bus, BusConfig, Notifier};
 use canbus_core::{
     Channel, ControllerState, DataFrame, Direction, ErrorClass, ErrorFrame, ErrorKind, FdFrame,
-    Frame, Id, Listener, Message, RemoteFrame, Timestamp, TimestampSource, XlFrame, id,
+    Frame, FrameBatch, Id, Listener, Message, RemoteFrame, Timestamp, TimestampSource, XlFrame, id,
 };
 use canbus_io::{
     Format, LogReader, LogWriter, Printer, RotatingWriter, WriteOptions, convert, create, read,
@@ -791,4 +791,151 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn batches_have_what_single_messages_have() {
+    let dir = Dir::new("batches");
+    let messages: Vec<_> = (0..25)
+        .map(|n: u8| {
+            let frame = match n % 3 {
+                0 => data(std(n.into()), &[n; 3]),
+                1 => data(ext(0x1_0000 + u32::from(n)), &[n; 8]),
+                _ => fd(std(n.into()), &[n; 12], true, false),
+            };
+            at(START + 1000 * u64::from(n), frame)
+        })
+        .collect();
+    for format in [Format::Asc, Format::Blf, Format::Candump] {
+        let path = dir.path(&format!(
+            "batches.{}",
+            match format {
+                Format::Asc => "asc",
+                Format::Blf => "blf",
+                _ => "log",
+            }
+        ));
+        let mut writer = create(&path).unwrap();
+        for msg in &messages {
+            writer.write(msg).unwrap();
+        }
+        writer.finish().unwrap();
+
+        let single: Vec<_> = read(&path).unwrap().map(Result::unwrap).collect();
+        let single = FrameBatch::from(&single[..]);
+        let (mut reader, mut batch) = (read(&path).unwrap(), FrameBatch::new());
+        let counts: Vec<_> = (0..4)
+            .map(|_| reader.read_batch(&mut batch, 10).unwrap())
+            .collect();
+        assert_eq!(counts, [10, 10, 5, 0], "{format:?}");
+        assert_eq!(batch.len(), messages.len());
+        assert!(batch.messages().eq(single.messages()), "{format:?}");
+    }
+}
+
+#[test]
+fn a_batch_keeps_what_was_read_before_an_error() {
+    struct Unplugged;
+    impl io::Read for Unplugged {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("unplugged"))
+        }
+    }
+    let file = io::Read::chain(&b"(1.000000) can0 123#0102\n"[..], Unplugged);
+    let mut reader = LogReader::new(Format::Candump, file).unwrap();
+    let mut batch = FrameBatch::new();
+    assert!(reader.read_batch(&mut batch, 10).is_err());
+    assert_eq!(batch.len(), 1);
+}
+
+#[test]
+fn files_that_are_continued() {
+    let dir = Dir::new("append");
+    let first = at(START, data(std(0x123), &[1, 2]));
+    let second = at(START + 1500, data(ext(0x123), &[3]));
+    for name in [
+        "log.csv",
+        "log.log",
+        #[cfg(feature = "gz")]
+        "log.csv.gz",
+        #[cfg(feature = "blf")]
+        "log.blf",
+        #[cfg(feature = "sqlite")]
+        "log.db",
+    ] {
+        let path = dir.path(name);
+        for msg in [&first, &second] {
+            let mut writer = LogWriter::append(&path, WriteOptions::new()).unwrap();
+            writer.write(msg).unwrap();
+            writer.finish().unwrap();
+        }
+        let mut reader = read(&path).unwrap();
+        let messages: Vec<Message> = reader.by_ref().map(Result::unwrap).collect();
+        assert_eq!(reader.skipped_lines(), 0, "{name}");
+        let seen: Vec<_> = messages.iter().map(|m| (m.timestamp, &m.frame)).collect();
+        let expected = [&first, &second].map(|m| (m.timestamp, &m.frame));
+        assert_eq!(seen, expected, "{name}");
+    }
+}
+
+#[test]
+fn a_line_that_is_not_complete_is_ended_before_going_on() {
+    let dir = Dir::new("append-line");
+    let path = dir.path("log.log");
+    std::fs::write(&path, "(1.000000) can0 123#01\n(2.000000) can0 12").unwrap();
+    let mut writer = LogWriter::append(&path, WriteOptions::new()).unwrap();
+    writer.write(&at(START, data(std(1), &[]))).unwrap();
+    writer.finish().unwrap();
+    let mut reader = read(&path).unwrap();
+    assert_eq!(reader.by_ref().map(Result::unwrap).count(), 2);
+    assert_eq!(reader.skipped_lines(), 1);
+}
+
+#[test]
+fn files_that_can_not_be_continued_are_left_alone() {
+    let dir = Dir::new("append-not");
+    for (name, kind) in [
+        ("log.asc", ErrorKind::Unsupported),
+        ("log.trc", ErrorKind::Unsupported),
+        #[cfg(feature = "blf")]
+        ("short.blf", ErrorKind::InvalidInput),
+    ] {
+        let path = dir.path(name);
+        std::fs::write(&path, "something").unwrap();
+        let error = LogWriter::append(&path, WriteOptions::new()).unwrap_err();
+        assert_eq!(error.kind(), kind, "{name}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"something");
+    }
+}
+
+#[test]
+#[allow(clippy::single_element_loop)] // depends on the features
+fn events_are_no_messages() {
+    let time = |micros: u64| at(micros, bus_error()).timestamp;
+    for format in [
+        Format::Asc,
+        #[cfg(feature = "blf")]
+        Format::Blf,
+    ] {
+        let buffer = Buffer::default();
+        let mut writer = LogWriter::new(format, buffer.clone(), WriteOptions::new()).unwrap();
+        writer.write_event("door\nopened", time(START)).unwrap();
+        let msg = at(START + 10, data(std(1), &[7]));
+        writer.write(&msg).unwrap();
+        writer.write_event("x", time(START + 20)).unwrap();
+        writer.write(&msg).unwrap();
+        writer.finish().unwrap();
+        let file = buffer.0.lock().unwrap().clone();
+        if format == Format::Asc {
+            assert!(buffer.text().contains(" 0.000000 door opened\n"));
+        } else {
+            let mut reader = LogReader::new(format, io::Cursor::new(file.clone())).unwrap();
+            assert_eq!(reader.by_ref().count(), 2);
+            assert_eq!(reader.other_objects(), 2);
+        }
+        assert_eq!(parse(format, file), (vec![msg.clone(), msg], 0));
+    }
+    let mut writer = LogWriter::new(Format::Csv, Buffer::default(), WriteOptions::new()).unwrap();
+    let error = writer.write_event("x", time(START)).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
 }

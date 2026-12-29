@@ -4,15 +4,16 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
-use canbus::{Channel, Error, Message};
+use canbus::{Channel, Error, FrameBatch, Message, Timestamp, TimestampSource};
 use canbus_io::{Format, LogReader, LogWriter, WriteOptions};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyString};
+use pyo3::types::{PyBytes, PyDict, PyString};
 
+use crate::batch::to_columns;
 use crate::drop_detached;
 use crate::error::file_error;
-use crate::message::{PythonMessage, to_channel, to_python};
+use crate::message::{Flavour, PythonMessage, to_channel, to_python};
 
 /// Messages of a file on disk are read this many at a time, to take the GIL less often. More
 /// don't make it faster.
@@ -25,6 +26,7 @@ fn to_format(name: &str) -> PyResult<Format> {
         "csv" => Ok(Format::Csv),
         "mf4" => Ok(Format::Mf4),
         "log" => Ok(Format::Candump),
+        "sqlite" => Ok(Format::Sqlite),
         "trc" => Ok(Format::Trc),
         _ => Err(PyValueError::new_err(format!("unknown format `{name}`"))),
     }
@@ -108,11 +110,13 @@ pub(crate) struct Reader {
     relative: bool,
     /// Whether errors in the file are those of Linux.
     linux_errors: bool,
+    flavour: Flavour,
 }
 
 #[pymethods]
 impl Reader {
-    /// Reads a file by its path, or a Python file.
+    /// Reads a file by its path, or a Python file. With `python_can`, its messages are those
+    /// of python-can.
     #[new]
     fn new(
         py: Python<'_>,
@@ -120,6 +124,7 @@ impl Reader {
         file: Py<PyAny>,
         format: &str,
         relative: bool,
+        python_can: bool,
     ) -> PyResult<Self> {
         let format = to_format(format)?;
         // Messages from a pipe shouldn't wait for others.
@@ -140,6 +145,7 @@ impl Reader {
             batch,
             relative,
             linux_errors: format == Format::Candump,
+            flavour: Flavour::new(python_can),
         })
     }
 
@@ -155,7 +161,14 @@ impl Reader {
             let none = py.None().into_bound(py);
             let mut result = Vec::with_capacity(messages.len());
             for (msg, start) in &messages {
-                result.extend(to_python(py, msg, &none, *start, self.linux_errors)?);
+                result.extend(to_python(
+                    py,
+                    self.flavour,
+                    msg,
+                    &none,
+                    *start,
+                    self.linux_errors,
+                )?);
             }
             // All of them may be CAN XL frames.
             if !result.is_empty() {
@@ -163,6 +176,17 @@ impl Reader {
             }
             py.check_signals()?;
         }
+    }
+
+    /// The columns of up to `max` of the next messages. `None` if there are no more.
+    fn read_batch<'py>(&self, py: Python<'py>, max: usize) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let (batch, start) = py
+            .detach(|| self.next_batch(max))
+            .map_err(|e| file_error(py, &e))?;
+        if batch.is_empty() {
+            return Ok(None);
+        }
+        to_columns(py, batch, start, |_| None).map(Some)
     }
 
     /// How many lines or objects were skipped so far because they are malformed.
@@ -213,6 +237,30 @@ impl Reader {
     }
 }
 
+impl Reader {
+    /// The next messages as a batch, and the time in seconds that theirs count from.
+    fn next_batch(&self, max: usize) -> canbus::Result<(FrameBatch, f64)> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut batch = FrameBatch::new();
+        if let Some(e) = state.error.take() {
+            state.reader = None;
+            return Err(e);
+        }
+        let Some(reader) = &mut state.reader else {
+            return Ok((batch, 0.0));
+        };
+        let result = reader.read_batch(&mut batch, max);
+        let start = reader.start().filter(|_| self.relative);
+        if let Err(e) = result {
+            if batch.is_empty() {
+                return Err(e);
+            }
+            state.error = Some(e);
+        }
+        Ok((batch, start.map_or(0.0, |start| start.as_secs_f64())))
+    }
+}
+
 impl Drop for Reader {
     fn drop(&mut self) {
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
@@ -233,8 +281,10 @@ pub(crate) struct Writer {
 
 #[pymethods]
 impl Writer {
-    /// Writes a file by its path, or a Python file. `level` is how much to compress.
+    /// Writes a file by its path, or a Python file. `level` is how much to compress. With
+    /// `append`, a file that exists is continued; a Python file must be ready for that.
     #[new]
+    #[allow(clippy::too_many_arguments)] // they have names in Python
     fn new(
         py: Python<'_>,
         path: Option<PathBuf>,
@@ -243,6 +293,7 @@ impl Writer {
         format: &str,
         channel: &Bound<'_, PyAny>,
         level: Option<u32>,
+        append: bool,
     ) -> PyResult<Self> {
         let format = to_format(format)?;
         let channel = to_channel(channel)?;
@@ -251,6 +302,7 @@ impl Writer {
             options = options.compression(level);
         }
         let create = move || match path {
+            Some(path) if append => LogWriter::append_as(path, format, options),
             Some(path) => LogWriter::create_as(path, format, options),
             None => LogWriter::new(format, PythonFile::new(file, text), options),
         };
@@ -265,14 +317,13 @@ impl Writer {
     #[allow(clippy::needless_pass_by_value)] // which pyo3 needs
     fn write(&self, py: Python<'_>, msg: PythonMessage<'_>) -> PyResult<()> {
         let msg = msg.message(self.channel.as_ref())?;
-        let result = py.detach(|| {
-            let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-            writer.as_mut().map(|writer| writer.write(&msg))
-        });
-        match result {
-            Some(result) => result.map_err(|e| file_error(py, &e)),
-            None => Err(PyValueError::new_err("the file is closed")),
-        }
+        self.with(py, |writer| writer.write(&msg))
+    }
+
+    /// Writes text that is no message, at this time.
+    fn write_event(&self, py: Python<'_>, text: &str, time: f64) -> PyResult<()> {
+        let time = Timestamp::from_secs_f64(time, TimestampSource::Unknown);
+        self.with(py, |writer| writer.write_event(text, time))
     }
 
     /// About how large the file is so far, in bytes.
@@ -290,6 +341,23 @@ impl Writer {
             writer.take().map_or(Ok(()), LogWriter::finish)
         })
         .map_err(|e| file_error(py, &e))
+    }
+}
+
+impl Writer {
+    fn with(
+        &self,
+        py: Python<'_>,
+        call: impl FnOnce(&mut LogWriter) -> canbus::Result<()> + Send,
+    ) -> PyResult<()> {
+        let result = py.detach(|| {
+            let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+            writer.as_mut().map(call)
+        });
+        match result {
+            Some(result) => result.map_err(|e| file_error(py, &e)),
+            None => Err(PyValueError::new_err("the file is closed")),
+        }
     }
 }
 

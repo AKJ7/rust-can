@@ -175,6 +175,54 @@ mod software {
                 }
             }
         }
+
+        /// Receives several messages at once, for [`Bus::recv_batch`](crate::Bus::recv_batch).
+        ///
+        /// `recv_raw` does the same without filters: it adds up to as many messages as it is
+        /// told, and waits for the first no longer than it is told. It is called again while
+        /// none of them pass, with the time left.
+        ///
+        /// # Errors
+        ///
+        /// Whatever `recv_raw` returns. What it added before is filtered and kept.
+        pub fn recv_batch(
+            &self,
+            messages: &mut Vec<Message>,
+            max: usize,
+            timeout: Option<Duration>,
+            mut recv_raw: impl FnMut(&mut Vec<Message>, usize, Option<Duration>) -> Result<usize>,
+        ) -> Result<usize> {
+            if max == 0 {
+                return Ok(0);
+            }
+            let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
+            let start = messages.len();
+            loop {
+                let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+                let result = recv_raw(messages, max, left);
+                let received = messages.len() - start;
+                self.retain(messages, start);
+                let passed = messages.len() - start;
+                result?;
+                let late = deadline.is_some_and(|d| Instant::now() >= d);
+                if passed > 0 || received == 0 || late {
+                    return Ok(passed);
+                }
+            }
+        }
+
+        /// Removes the messages from `start` on that don't pass.
+        fn retain(&self, messages: &mut Vec<Message>, start: usize) {
+            let state = self.state.read().unwrap_or_else(PoisonError::into_inner);
+            if state.exact_in_hardware || state.filters.is_empty() {
+                return;
+            }
+            let mut index = 0;
+            messages.retain(|msg| {
+                index += 1;
+                index <= start || matches_any(&state.filters, &msg.frame)
+            });
+        }
     }
 }
 

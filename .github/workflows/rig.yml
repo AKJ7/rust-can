@@ -8,6 +8,8 @@
 #   CANBUS_TEST_RIG_BACKENDS  those with at least two channels, for the conformance suite,
 #                             such as `socketcan`
 #
+# `can hwtest` tests the first two buses. Its report can be added to docs/hardware-reports.
+#
 # It never runs for pull requests, as those could then run anything on that computer.
 name: Rig
 
@@ -53,6 +55,13 @@ jobs:
           done
           python3 tools/backend_status.py status >> "$GITHUB_STEP_SUMMARY"
           [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }
+      - name: The first two adapters
+        if: "!cancelled()"
+        run: |
+          mkdir -p status
+          read -ra buses <<< "$CANBUS_TEST_RIG"
+          cargo +stable run --locked --release -p rust-can-cli -- \
+            hwtest "${buses[0]}" "${buses[1]}" --disruptive --report status/hwtest.json
       - uses: actions/upload-artifact@v4
         if: "!cancelled()"
         with:

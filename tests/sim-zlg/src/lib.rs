@@ -278,14 +278,19 @@ fn receive<const N: usize>(channel: usize, fd: bool) -> Option<[u8; N]> {
 pub unsafe extern "system" fn ZCAN_Receive(
     channel: usize,
     frames: *mut [u8; 24],
-    _count: u32,
+    count: u32,
     _wait: i32,
 ) -> u32 {
-    receive(channel, false).map_or(0, |m| {
-        // SAFETY: the caller passes room for at least one.
-        unsafe { frames.write_unaligned(m) };
-        1
-    })
+    let mut received = 0;
+    while let Some(m) = (received < count)
+        .then(|| receive(channel, false))
+        .flatten()
+    {
+        // SAFETY: the caller passes room for `count`.
+        unsafe { frames.add(received as usize).write_unaligned(m) };
+        received += 1;
+    }
+    received
 }
 
 /// Takes a `ZCAN_ReceiveFD_Data`.
@@ -293,14 +298,16 @@ pub unsafe extern "system" fn ZCAN_Receive(
 pub unsafe extern "system" fn ZCAN_ReceiveFD(
     channel: usize,
     frames: *mut [u8; 80],
-    _count: u32,
+    count: u32,
     _wait: i32,
 ) -> u32 {
-    receive(channel, true).map_or(0, |m| {
-        // SAFETY: as above.
-        unsafe { frames.write_unaligned(m) };
-        1
-    })
+    let mut received = 0;
+    while let Some(m) = (received < count).then(|| receive(channel, true)).flatten() {
+        // SAFETY: the caller passes room for `count`.
+        unsafe { frames.add(received as usize).write_unaligned(m) };
+        received += 1;
+    }
+    received
 }
 
 /// Lets every channel see an error.

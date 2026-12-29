@@ -596,3 +596,71 @@ fn closing_the_bus_ends_its_periodic_tasks() {
     vcan.delete();
     task.stop().unwrap();
 }
+
+/// A full socket reports exactly the frames that are missing, also before the next one arrives.
+#[test]
+fn dropped_frames_are_counted() {
+    let vcan = vcan!(false);
+    let (from, small) = (
+        vcan.bus(),
+        open(vcan.config().with_extra("receive_buffer", 20_000)).unwrap(),
+    );
+    assert_eq!(small.stats().unwrap().rx_dropped, Some(0));
+    let mut total = 0;
+    for round in 1..=2_u64 {
+        let count = 1000_u16;
+        for i in 0..count {
+            let frame = DataFrame::new(id::standard(1).unwrap(), &i.to_le_bytes()).unwrap();
+            from.send(&frame.into(), SECOND).unwrap();
+        }
+        let dropped = small.stats().unwrap().rx_dropped.unwrap();
+        let mut messages = Vec::new();
+        let received = small
+            .recv_batch(&mut messages, 5000, Some(Duration::ZERO))
+            .unwrap();
+        assert!(received > 0 && received < usize::from(count), "{received}");
+        total += received as u64;
+        assert_eq!(total + dropped, round * u64::from(count));
+        assert_eq!(small.stats().unwrap().rx_dropped, Some(dropped));
+        // Those that are there are the first.
+        for (i, msg) in messages.iter().enumerate() {
+            assert_eq!(msg.frame.data(), u16::try_from(i).unwrap().to_le_bytes());
+        }
+    }
+}
+
+#[test]
+fn a_batch_has_what_single_messages_have() {
+    let vcan = vcan!(true);
+    let own = |bus: BusConfig| open(bus.with_receive_own_messages(true)).unwrap();
+    let (bus, other) = (own(vcan.config()), vcan.bus());
+    let frames: Vec<Frame> = (0..200_u8)
+        .map(|i| {
+            let id = id::extended(i.into()).unwrap();
+            if i % 2 == 0 {
+                DataFrame::new(id, &[i; 8]).unwrap().into()
+            } else {
+                FdFrame::new(id, &[i; 64]).unwrap().with_brs(true).into()
+            }
+        })
+        .collect();
+    for (i, frame) in frames.iter().enumerate() {
+        let sender = if i % 3 == 0 { &bus } else { &other };
+        sender.send(frame, SECOND).unwrap();
+    }
+    let mut messages = Vec::new();
+    // More than one system call receives.
+    assert_eq!(bus.recv_batch(&mut messages, 150, SECOND).unwrap(), 150);
+    assert_eq!(bus.recv_batch(&mut messages, 150, SECOND).unwrap(), 50);
+    for (i, (msg, frame)) in messages.iter().zip(&frames).enumerate() {
+        assert_eq!(&msg.frame, frame);
+        let own = if i % 3 == 0 {
+            Direction::Tx
+        } else {
+            Direction::Rx
+        };
+        assert_eq!(msg.direction, own);
+        assert_eq!(msg.timestamp.source(), TimestampSource::Driver);
+    }
+    assert!(messages.is_sorted_by_key(|m| m.timestamp));
+}

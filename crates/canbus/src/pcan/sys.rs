@@ -36,6 +36,7 @@ pub(super) const LISTEN_ONLY: u8 = 0x08;
 pub(super) const API_VERSION: u8 = 0x05;
 pub(super) const CHANNEL_CONDITION: u8 = 0x0D;
 pub(super) const HARDWARE_NAME: u8 = 0x0E;
+pub(super) const FIRMWARE_VERSION: u8 = 0x29;
 pub(super) const ALLOW_ERROR_FRAMES: u8 = 0x20;
 pub(super) const ALLOW_ECHO_FRAMES: u8 = 0x2C;
 

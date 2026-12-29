@@ -28,6 +28,7 @@
 //! - The crate `rust-can-isotp` has ISO-TP, for messages longer than a frame.
 //! - The crate `rust-can-j1939` has SAE J1939, the protocol of trucks.
 //! - The crate `rust-can-canopen` has CANopen, the protocol of machines and drives.
+//! - The crate `rust-can-uds` has UDS, to diagnose and flash control units.
 //!
 //! # Features
 //!
@@ -56,6 +57,8 @@
 //!   vendor's library.
 //! - `conformance`: the `canbus::conformance` module, the test suite that every
 //!   backend runs.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub use canbus_core::*;
 

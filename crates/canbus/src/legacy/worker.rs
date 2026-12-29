@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::wire::{Queue, lock};
-use crate::{Channel, Direction, Error, ErrorKind, Message, Result, Timestamp};
+use crate::{BusStats, Channel, Direction, Error, ErrorKind, Message, Result, Timestamp};
 
 /// The shortest time to wait for the adapter to be free: it is listening most of the time,
 /// and looks for something to send only now and then.
@@ -149,6 +149,19 @@ impl<R: Send + 'static, E: Send + 'static> Worker<R, E> {
 
     pub(super) fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message<E>>> {
         self.queue.pop(timeout)
+    }
+
+    pub(super) fn recv_batch(
+        &self,
+        messages: &mut Vec<Message<E>>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.queue.pop_batch(messages, max, timeout)
+    }
+
+    pub(super) fn stats(&self) -> BusStats {
+        self.queue.stats()
     }
 }
 

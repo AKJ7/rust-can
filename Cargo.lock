@@ -1231,6 +1231,7 @@ dependencies = [
 name = "rust-can-cli"
 version = "0.5.0"
 dependencies = [
+ "chrono",
  "clap",
  "clap_complete",
  "ctrlc",
@@ -1284,6 +1285,17 @@ dependencies = [
  "rust-can",
  "rust-can-core",
  "socketcan",
+]
+
+[[package]]
+name = "rust-can-uds"
+version = "0.5.0"
+dependencies = [
+ "bitflags 2.13.2",
+ "proptest",
+ "rust-can",
+ "rust-can-core",
+ "rust-can-isotp",
 ]
 
 [[package]]

@@ -7,7 +7,7 @@ import threading
 import can
 import pytest
 
-import rust_can
+from rust_can import plugin
 
 START = 1_700_000_000.125
 FORMATS = ["asc", "blf", "csv", "log", "trc"]
@@ -46,9 +46,9 @@ def test_both_ways_with_python_can(tmp_path, extension):
     compared = {"check_channel": extension[:3] not in ("csv", "log")}
     more = messages(2000)
     for write, read in [
-        (rust_can.Logger, rust_can.LogReader),
-        (rust_can.Logger, can.LogReader),
-        (can.Logger, rust_can.LogReader),
+        (plugin.Logger, plugin.LogReader),
+        (plugin.Logger, can.LogReader),
+        (can.Logger, plugin.LogReader),
     ]:
         with write(path) as writer:
             for msg in more:
@@ -69,20 +69,20 @@ def test_both_ways_with_python_can(tmp_path, extension):
 
 def test_what_there_is_no_class_for(tmp_path):
     path = tmp_path / "log.db"
-    with rust_can.Logger(path) as writer:
+    with plugin.Logger(path) as writer:
         assert isinstance(writer, can.SqliteWriter)
         writer(messages(1)[0])
-    with rust_can.LogReader(path) as reader:
+    with plugin.LogReader(path) as reader:
         assert isinstance(reader, can.SqliteReader)
-    assert isinstance(rust_can.Logger(None), can.Printer)
+    assert isinstance(plugin.Logger(None), can.Printer)
     with pytest.raises(ValueError):
-        rust_can.LogReader("x.unknown")
+        plugin.LogReader("x.unknown")
 
 
 def test_files_in_memory():
     for name in [*FORMATS, "mf4"]:
-        reader = rust_can.io._READERS[f".{name}"]
-        writer = rust_can.io._WRITERS[f".{name}"]
+        reader = plugin.io._READERS[f".{name}"]
+        writer = plugin.io._WRITERS[f".{name}"]
         for kind in [io.BytesIO] if name in ("blf", "mf4") else [io.BytesIO, io.StringIO]:
             file = kind()
             file.close, close = lambda: None, file.close
@@ -97,25 +97,36 @@ def test_files_in_memory():
 
 def test_mf4_without_a_database(tmp_path):
     with pytest.raises(NotImplementedError, match="database"):
-        rust_can.MF4Writer(tmp_path / "x.mf4", database="x.dbc")
+        plugin.MF4Writer(tmp_path / "x.mf4", database="x.dbc")
     assert not (tmp_path / "x.mf4").exists()
 
 
 def test_appending(tmp_path):
-    for name in ["x.log", "x.log.gz"]:
+    for name in ["x.log", "x.log.gz", "x.csv", "x.blf"]:
         path = tmp_path / name
         for part in (messages()[:2], messages()[2:]):
-            with rust_can.Logger(path, append=True) as writer:
+            with plugin.Logger(path, append=True) as writer:
                 for msg in part:
                     writer(msg)
-        same(list(rust_can.LogReader(path)), messages(), check_channel=False)
-    assert gzip.open(path).read().count(b"\n") == 3
+        same(list(plugin.LogReader(path)), messages(), check_channel=False)
+    assert gzip.open(tmp_path / "x.log.gz").read().count(b"\n") == 3
 
-    path = tmp_path / "x.blf"
+    path = tmp_path / "other.blf"
     path.write_bytes(b"something")
-    with pytest.raises(ValueError, match="append"):
-        rust_can.BLFWriter(path, append=True)
+    with pytest.raises(ValueError):
+        plugin.BLFWriter(path, append=True)
     assert path.read_bytes() == b"something"
+    with pytest.raises(ValueError, match="append"):
+        plugin.TRCWriter(tmp_path / "x.trc", append=True)
+
+
+def test_comments(tmp_path):
+    for name, writer in [("x.asc", plugin.ASCWriter), ("x.blf", plugin.BLFWriter)]:
+        with writer(tmp_path / name) as log:
+            log(messages(1)[0])
+            log.log_event("a comment", START)
+        assert b"a comment" in (tmp_path / name).read_bytes() or name == "x.blf"
+        same(list(plugin.LogReader(tmp_path / name, **options(name))), messages(1))
 
 
 def test_channels_of_messages_without(tmp_path):
@@ -128,23 +139,23 @@ def test_channels_of_messages_without(tmp_path):
         ("d.log", {}, "vcan0"),
         ("e.log", {"channel": "can5"}, "can5"),
     ]:
-        with rust_can.Logger(tmp_path / name, **option) as writer:
+        with plugin.Logger(tmp_path / name, **option) as writer:
             writer(msg)
-        (got,) = rust_can.LogReader(tmp_path / name)
+        (got,) = plugin.LogReader(tmp_path / name)
         assert got.channel == channel, name
 
 
 def test_times_since_the_start(tmp_path):
     path = tmp_path / "x.asc"
-    with rust_can.Logger(path) as writer:
+    with plugin.Logger(path) as writer:
         for msg in messages():
             writer(msg)
-    assert [m.timestamp for m in rust_can.ASCReader(path)] == [0.0, 0.001, 0.002]
+    assert [m.timestamp for m in plugin.ASCReader(path)] == [0.0, 0.001, 0.002]
 
 
 def test_sizes(tmp_path):
     path = tmp_path / "x.csv"
-    writer = rust_can.CSVWriter(path)
+    writer = plugin.CSVWriter(path)
     for msg in messages():
         writer(msg)
     size = writer.file_size()
@@ -156,7 +167,7 @@ def test_sizes(tmp_path):
 
 
 def test_rotating_logger_of_python_can(tmp_path, monkeypatch):
-    monkeypatch.setitem(can.io.logger.MESSAGE_WRITERS, ".log", rust_can.CanutilsLogWriter)
+    monkeypatch.setitem(can.io.logger.MESSAGE_WRITERS, ".log", plugin.CanutilsLogWriter)
     with can.SizedRotatingLogger(tmp_path / "x.log", max_bytes=200) as logger:
         for msg in messages(20):
             logger(msg)
@@ -168,7 +179,7 @@ def test_rotating_logger_of_python_can(tmp_path, monkeypatch):
 def test_malformed_lines(tmp_path, caplog):
     path = tmp_path / "x.log"
     path.write_text("(1.0) can0 1#zz\n(2.0) can0 123#01\n")
-    reader = rust_can.LogReader(path)
+    reader = plugin.LogReader(path)
     assert [m.arbitration_id for m in iter(reader._reader.read()[0:1])] == [0x123]
     assert reader.skipped == 1
     reader.stop()
@@ -177,29 +188,29 @@ def test_malformed_lines(tmp_path, caplog):
 
 def test_errors(tmp_path):
     with pytest.raises(FileNotFoundError):
-        rust_can.BLFReader(tmp_path / "missing.blf")
+        plugin.BLFReader(tmp_path / "missing.blf")
     (tmp_path / "x.blf").write_bytes(b"no BLF file" * 100)
     with pytest.raises(ValueError):
-        rust_can.BLFReader(tmp_path / "x.blf")
+        plugin.BLFReader(tmp_path / "x.blf")
 
     class Broken(io.RawIOBase):
         def read(self, size):
             raise RuntimeError("broken")
 
     with pytest.raises(RuntimeError, match="broken"):
-        list(rust_can.CSVReader(Broken()))
+        list(plugin.CSVReader(Broken()))
 
-    with rust_can.TRCWriter(tmp_path / "x.trc") as writer:
+    with plugin.TRCWriter(tmp_path / "x.trc") as writer:
         with pytest.raises(NotImplementedError):
             writer(can.Message(is_error_frame=True))
         writer(messages(1)[0])
-    assert len(list(rust_can.LogReader(tmp_path / "x.trc"))) == 1
+    assert len(list(plugin.LogReader(tmp_path / "x.trc"))) == 1
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="there are no such pipes")
 def test_messages_from_a_pipe_come_at_once():
     read, write = os.pipe()
-    with rust_can.CanutilsLogReader(os.fdopen(read, "rb", buffering=0)) as reader:
+    with plugin.CanutilsLogReader(os.fdopen(read, "rb", buffering=0)) as reader:
         for i in range(3):
             os.write(write, b"(%d.0) can0 123#01\n" % i)
             timer = threading.Timer(5, os.close, [write])
@@ -211,10 +222,10 @@ def test_messages_from_a_pipe_come_at_once():
 
 def test_a_reader_that_was_not_closed(tmp_path):
     path = tmp_path / "x.blf"
-    with rust_can.Logger(path) as writer:
+    with plugin.Logger(path) as writer:
         for msg in messages(20_000):
             writer(msg)
     for file in (path, open(path, "rb")):
-        reader = rust_can.BLFReader(file)
+        reader = plugin.BLFReader(file)
         next(iter(reader))
         del reader

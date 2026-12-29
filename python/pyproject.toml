@@ -4,13 +4,13 @@ build-backend = "maturin"
 
 [project]
 name = "rust-can-python"
-description = "The CAN and LIN backends and fast log files of rust-can, as a plugin for python-can"
+description = "CAN and LIN buses, log files, ISO-TP, J1939, CANopen and UDS, written in Rust, with python-can's names"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
-dependencies = ["python-can>=4.6,<5"]
 dynamic = ["version"]
-keywords = ["can", "can-bus", "canfd", "lin", "automotive", "python-can"]
+keywords = ["can", "can-bus", "canfd", "canopen", "j1939", "uds", "lin", "automotive", "python-can"]
 classifiers = [
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
@@ -18,56 +18,62 @@ classifiers = [
     "Topic :: System :: Hardware",
 ]
 
+[project.optional-dependencies]
+# For `recv_batch`
+numpy = ["numpy"]
+# To use the plugin in `rust_can.plugin`
+python-can = ["python-can>=4.6,<5"]
+
 [project.urls]
 Repository = "https://github.com/AKJ7/rust-can"
 
 [dependency-groups]
-dev = ["pytest", "parameterized", "msgpack"]
+dev = ["pytest", "parameterized", "msgpack", "mypy", "numpy", "python-can>=4.6,<5"]
 
-# python-can finds the interfaces here. tests/test_plugin.py checks that none is missing.
+# python-can finds the interfaces here. tests/test_plugin_bus.py checks that none is missing.
 [project.entry-points."can.interface"]
-rust_canalystii = "rust_can.interfaces:RustCANalystIIBus"
-rust_canexplorer_remote = "rust_can.interfaces:RustCANExplorerRemoteBus"
-rust_cantact = "rust_can.interfaces:RustCantactBus"
-rust_elm327 = "rust_can.interfaces:RustElm327Bus"
-rust_elm327_kline = "rust_can.interfaces:RustElm327KlineBus"
-rust_elm327_vpw = "rust_can.interfaces:RustElm327VpwBus"
-rust_etas = "rust_can.interfaces:RustEtasBus"
-rust_gs_usb = "rust_can.interfaces:RustGsUsbBus"
-rust_gvret = "rust_can.interfaces:RustGvretBus"
-rust_iscan = "rust_can.interfaces:RustIsCANBus"
-rust_ixxat = "rust_can.interfaces:RustIXXATBus"
-rust_j1708 = "rust_can.interfaces:RustJ1708Bus"
-rust_j2534 = "rust_can.interfaces:RustJ2534Bus"
-rust_kline_raw = "rust_can.interfaces:RustKLineRawBus"
-rust_kvaser = "rust_can.interfaces:RustKvaserBus"
-rust_kvaser_lin = "rust_can.interfaces:RustKvaserLinBus"
-rust_neousys = "rust_can.interfaces:RustNeousysBus"
-rust_neovi = "rust_can.interfaces:RustNeoViBus"
-rust_nican = "rust_can.interfaces:RustNiCanBus"
-rust_nixnet = "rust_can.interfaces:RustNiXNETBus"
-rust_panda = "rust_can.interfaces:RustPandaBus"
-rust_panda_udp = "rust_can.interfaces:RustPandaUdpBus"
-rust_pcan = "rust_can.interfaces:RustPcanBus"
-rust_plin = "rust_can.interfaces:RustPlinBus"
-rust_robotell = "rust_can.interfaces:RustRobotellBus"
-rust_rp1210 = "rust_can.interfaces:RustRP1210Bus"
-rust_seeedstudio = "rust_can.interfaces:RustSeeedstudioBus"
-rust_serial = "rust_can.interfaces:RustSerialBus"
-rust_slcan = "rust_can.interfaces:RustSlcanBus"
-rust_socketcan = "rust_can.interfaces:RustSocketcanBus"
-rust_socketcand = "rust_can.interfaces:RustSocketcandBus"
-rust_systec = "rust_can.interfaces:RustSystecBus"
-rust_toomoss = "rust_can.interfaces:RustToomossBus"
-rust_tosun = "rust_can.interfaces:RustTosunBus"
-rust_tosun_lin = "rust_can.interfaces:RustTosunLinBus"
-rust_udp_multicast = "rust_can.interfaces:RustUdpMulticastBus"
-rust_usb2can = "rust_can.interfaces:RustUsb2canBus"
-rust_usbcan_analyzer = "rust_can.interfaces:RustUsbCanAnalyzerBus"
-rust_vector = "rust_can.interfaces:RustVectorBus"
-rust_vector_lin = "rust_can.interfaces:RustVectorLinBus"
-rust_virtual = "rust_can.interfaces:RustVirtualBus"
-rust_zlg = "rust_can.interfaces:RustZLGBus"
+rust_canalystii = "rust_can.plugin.interfaces:RustCANalystIIBus"
+rust_canexplorer_remote = "rust_can.plugin.interfaces:RustCANExplorerRemoteBus"
+rust_cantact = "rust_can.plugin.interfaces:RustCantactBus"
+rust_elm327 = "rust_can.plugin.interfaces:RustElm327Bus"
+rust_elm327_kline = "rust_can.plugin.interfaces:RustElm327KlineBus"
+rust_elm327_vpw = "rust_can.plugin.interfaces:RustElm327VpwBus"
+rust_etas = "rust_can.plugin.interfaces:RustEtasBus"
+rust_gs_usb = "rust_can.plugin.interfaces:RustGsUsbBus"
+rust_gvret = "rust_can.plugin.interfaces:RustGvretBus"
+rust_iscan = "rust_can.plugin.interfaces:RustIsCANBus"
+rust_ixxat = "rust_can.plugin.interfaces:RustIXXATBus"
+rust_j1708 = "rust_can.plugin.interfaces:RustJ1708Bus"
+rust_j2534 = "rust_can.plugin.interfaces:RustJ2534Bus"
+rust_kline_raw = "rust_can.plugin.interfaces:RustKLineRawBus"
+rust_kvaser = "rust_can.plugin.interfaces:RustKvaserBus"
+rust_kvaser_lin = "rust_can.plugin.interfaces:RustKvaserLinBus"
+rust_neousys = "rust_can.plugin.interfaces:RustNeousysBus"
+rust_neovi = "rust_can.plugin.interfaces:RustNeoViBus"
+rust_nican = "rust_can.plugin.interfaces:RustNiCanBus"
+rust_nixnet = "rust_can.plugin.interfaces:RustNiXNETBus"
+rust_panda = "rust_can.plugin.interfaces:RustPandaBus"
+rust_panda_udp = "rust_can.plugin.interfaces:RustPandaUdpBus"
+rust_pcan = "rust_can.plugin.interfaces:RustPcanBus"
+rust_plin = "rust_can.plugin.interfaces:RustPlinBus"
+rust_robotell = "rust_can.plugin.interfaces:RustRobotellBus"
+rust_rp1210 = "rust_can.plugin.interfaces:RustRP1210Bus"
+rust_seeedstudio = "rust_can.plugin.interfaces:RustSeeedstudioBus"
+rust_serial = "rust_can.plugin.interfaces:RustSerialBus"
+rust_slcan = "rust_can.plugin.interfaces:RustSlcanBus"
+rust_socketcan = "rust_can.plugin.interfaces:RustSocketcanBus"
+rust_socketcand = "rust_can.plugin.interfaces:RustSocketcandBus"
+rust_systec = "rust_can.plugin.interfaces:RustSystecBus"
+rust_toomoss = "rust_can.plugin.interfaces:RustToomossBus"
+rust_tosun = "rust_can.plugin.interfaces:RustTosunBus"
+rust_tosun_lin = "rust_can.plugin.interfaces:RustTosunLinBus"
+rust_udp_multicast = "rust_can.plugin.interfaces:RustUdpMulticastBus"
+rust_usb2can = "rust_can.plugin.interfaces:RustUsb2canBus"
+rust_usbcan_analyzer = "rust_can.plugin.interfaces:RustUsbCanAnalyzerBus"
+rust_vector = "rust_can.plugin.interfaces:RustVectorBus"
+rust_vector_lin = "rust_can.plugin.interfaces:RustVectorLinBus"
+rust_virtual = "rust_can.plugin.interfaces:RustVirtualBus"
+rust_zlg = "rust_can.plugin.interfaces:RustZLGBus"
 
 [tool.maturin]
 module-name = "rust_can._native"

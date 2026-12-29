@@ -48,6 +48,7 @@ const CAN_ERROR: u32 = 2;
 const LOG_CONTAINER: u32 = 10;
 const CAN_ERROR_EXT: u32 = 73;
 const CAN_MESSAGE2: u32 = 86;
+const GLOBAL_MARKER: u32 = 96;
 const CAN_FD_MESSAGE: u32 = 100;
 const CAN_FD_MESSAGE_64: u32 = 101;
 const CAN_FD_ERROR_64: u32 = 104;

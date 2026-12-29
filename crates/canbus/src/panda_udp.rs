@@ -25,8 +25,8 @@ use crate::detect::{DetectOptions, Detected};
 use crate::udp;
 use crate::wire::{Queue, is_timeout};
 use crate::{
-    Bus, BusConfig, BusInfo, Capabilities, DataFrame, Direction, Error, ErrorKind, Filter, Frame,
-    Message, Options, Protocol, Result, SoftwareFilters, Timestamp, id,
+    Bus, BusConfig, BusInfo, BusStats, Capabilities, DataFrame, Direction, Error, ErrorKind,
+    Filter, Frame, Message, Options, Protocol, Result, SoftwareFilters, Timestamp, id,
 };
 
 const NAME: &str = "panda_udp";
@@ -210,6 +210,22 @@ impl Bus for PandaUdpBus {
 
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         self.filters.recv(timeout, |t| self.queue.pop(t))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.queue.pop_batch(m, max, t)
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(self.queue.stats())
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

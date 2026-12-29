@@ -3,15 +3,16 @@
 
 use std::ops::BitOr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::frame::len_to_dlc;
 use crate::{
-    BitTiming, BitTimingFd, Bus, BusConfig, BusInfo, BusState, Capabilities, ControllerState,
-    CyclicTask, DataFrame, Error, ErrorClass, ErrorFrame, ErrorKind, FdFrame, Filter, Frame,
-    IdExt as _, Message, Options, Protocol, ProtocolViolation, RemoteFrame, Result,
+    BitTiming, BitTimingFd, Bus, BusConfig, BusInfo, BusState, BusStats, Capabilities,
+    ControllerState, CyclicTask, DataFrame, Error, ErrorClass, ErrorFrame, ErrorKind, FdFrame,
+    Filter, Frame, IdExt as _, Message, Options, Protocol, ProtocolViolation, RemoteFrame, Result,
     SoftwareFilters, Timestamp, TimestampSource, Timing, id,
 };
 
@@ -45,6 +46,9 @@ pub(crate) enum Reading<M = Message> {
     /// A message, but others before it were lost.
     #[cfg_attr(not(any(feature = "kvaser", feature = "vector")), allow(dead_code))]
     AfterLoss(M),
+    /// Nothing, but messages were lost. With the error that says so.
+    #[allow(dead_code)] // depends on the backends
+    Lost(Error),
     /// Something that is not for the program. There may be more.
     #[cfg_attr(not(any(feature = "pcan", feature = "vector")), allow(dead_code))]
     Skip,
@@ -62,6 +66,8 @@ pub(crate) enum Reading<M = Message> {
 pub(crate) struct Receiver<M = Message> {
     state: Mutex<ReceiverState<M>>,
     free: Condvar,
+    /// How often messages were lost.
+    overruns: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -79,6 +85,7 @@ impl<M> Default for Receiver<M> {
                 pending: None,
             }),
             free: Condvar::new(),
+            overruns: AtomicU64::new(0),
         }
     }
 }
@@ -105,6 +112,48 @@ impl<M> Receiver<M> {
         let Some(_turn) = self.turn(deadline) else {
             return Ok(None);
         };
+        self.next(deadline, &mut read)
+    }
+
+    /// Receives as `Bus::recv_batch` does, with `read` as for [`Receiver::recv`]. The turn is
+    /// kept until the end.
+    #[allow(dead_code)] // depends on the backends
+    pub(crate) fn recv_batch(
+        &self,
+        messages: &mut Vec<M>,
+        max: usize,
+        timeout: Option<Duration>,
+        mut read: impl FnMut(Duration) -> Result<Reading<M>>,
+    ) -> Result<usize> {
+        let mut deadline = timeout.and_then(|t| Instant::now().checked_add(t));
+        let Some(_turn) = self.turn(deadline) else {
+            return Ok(0);
+        };
+        for count in 0..max {
+            match self.next(deadline, &mut read)? {
+                Some(msg) => messages.push(msg),
+                None => return Ok(count),
+            }
+            if count == 0 {
+                // From now on, only what is there.
+                deadline = Some(Instant::now());
+            }
+        }
+        Ok(max)
+    }
+
+    /// For drivers that tell when messages are lost.
+    #[allow(dead_code)] // depends on the backends
+    pub(crate) fn stats(&self) -> BusStats {
+        BusStats::new().with_rx_overruns(self.overruns.load(Ordering::Relaxed))
+    }
+
+    /// The next message, for the thread whose turn it is.
+    fn next(
+        &self,
+        deadline: Option<Instant>,
+        read: &mut impl FnMut(Duration) -> Result<Reading<M>>,
+    ) -> Result<Option<M>> {
         if let Some(msg) = lock(&self.state).pending.take() {
             return Ok(Some(msg));
         }
@@ -115,7 +164,12 @@ impl<M> Receiver<M> {
                 Reading::Message(msg) => return Ok(Some(msg)),
                 Reading::AfterLoss(msg) => {
                     lock(&self.state).pending = Some(msg);
+                    self.overruns.fetch_add(1, Ordering::Relaxed);
                     return Err(messages_lost());
+                }
+                Reading::Lost(error) => {
+                    self.overruns.fetch_add(1, Ordering::Relaxed);
+                    return Err(error);
                 }
                 Reading::Skip => {
                     wait = Duration::ZERO;
@@ -484,6 +538,9 @@ pub(crate) trait Driver: Send + Sync {
     /// send, it can also be for good, so that sending without a timeout must give up too.
     const KNOWS_WHY: bool = true;
 
+    /// Whether `read` reports lost messages, with [`Reading::AfterLoss`] or [`Reading::Lost`].
+    const TELLS_LOSSES: bool = false;
+
     /// Hands over a frame. `false` means that there was no room for it.
     fn write(&self, frame: &Outgoing) -> Result<bool>;
 
@@ -573,6 +630,26 @@ impl<D: Driver> Bus for DriverBus<D> {
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         self.filters
             .recv(timeout, |t| self.receiver.recv(t, |wait| self.read(wait)))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.receiver.recv_batch(m, max, t, |wait| self.read(wait))
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(if D::TELLS_LOSSES {
+            self.receiver.stats()
+        } else {
+            BusStats::new()
+        })
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {
@@ -715,6 +792,36 @@ mod tests {
         assert_eq!(recv().unwrap_err().kind(), ErrorKind::Operation);
         assert_eq!(data(recv().unwrap()), 1);
         assert_eq!(data(recv().unwrap()), 2);
+        assert_eq!(receiver.stats().rx_overruns, Some(1));
+    }
+
+    #[test]
+    fn batches_end_at_a_loss() {
+        let receiver = Receiver::default();
+        let mut readings = VecDeque::from([
+            Reading::Message(message(1)),
+            Reading::Skip,
+            Reading::Message(message(2)),
+            Reading::AfterLoss(message(3)),
+            Reading::Message(message(4)),
+            Reading::Empty,
+            Reading::Message(message(5)),
+            Reading::Lost(messages_lost()),
+        ]);
+        let mut messages = Vec::new();
+        let mut recv = |max| {
+            receiver.recv_batch(&mut messages, max, Some(Duration::ZERO), |_| {
+                Ok(readings.pop_front().unwrap_or(Reading::Empty))
+            })
+        };
+        assert_eq!(recv(10).unwrap_err().kind(), ErrorKind::Operation);
+        assert_eq!(recv(10).unwrap(), 2);
+        assert_eq!(recv(1).unwrap(), 1);
+        assert!(recv(1).is_err());
+        assert_eq!(recv(1).unwrap(), 0);
+        let messages: Vec<u8> = messages.into_iter().map(|m| data(Some(m))).collect();
+        assert_eq!(messages, [1, 2, 3, 4, 5]);
+        assert_eq!(receiver.stats().rx_overruns, Some(2));
     }
 
     #[test]

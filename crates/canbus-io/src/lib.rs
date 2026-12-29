@@ -69,6 +69,7 @@
 //! [`Channel::Index`]: canbus_core::Channel::Index
 //! [`Listener`]: canbus_core::Listener
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
 mod asc;

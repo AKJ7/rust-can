@@ -13,6 +13,7 @@
 //!   invalid frames can't be built.
 //! - [`Message`] is a frame plus what was observed about it: [`Timestamp`],
 //!   [`Channel`] and [`Direction`].
+//! - [`FrameBatch`] has many messages as columns, for programs that count, plot or store them.
 //! - [`Bus`] sends and receives on one adapter channel; [`Filter`] selects what it
 //!   receives. [`AsyncBus`] is its async counterpart.
 //! - [`Listener`] consumes messages, for example to log them.
@@ -20,6 +21,7 @@
 //!   [`LinBus`](lin::LinBus).
 //! - [`BitTiming`] and [`BitTimingFd`] describe bus timing, ported from python-can.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -28,6 +30,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod async_bus;
+pub mod batch;
 pub mod bit_timing;
 pub mod bus;
 pub mod error;
@@ -41,8 +44,9 @@ pub mod listener;
 pub mod message;
 
 pub use async_bus::{AsyncBus, BoxFuture, DynAsyncBus};
+pub use batch::FrameBatch;
 pub use bit_timing::{BitTiming, BitTimingError, BitTimingFd, BitrateSegments, Samples, Segments};
-pub use bus::{Bus, BusExt, BusInfo, BusState, Capabilities, CyclicTask, Messages};
+pub use bus::{Bus, BusExt, BusInfo, BusState, BusStats, Capabilities, CyclicTask, Messages};
 pub use error::{Error, ErrorKind, Result};
 pub use error_frame::{ControllerState, ErrorClass, ErrorFrame, ProtocolViolation};
 #[cfg(feature = "std")]

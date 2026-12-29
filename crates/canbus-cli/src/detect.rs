@@ -54,7 +54,7 @@ fn seconds(text: &str) -> std::result::Result<f64, String> {
 }
 
 /// `None` if this program can't start itself again.
-fn isolation(unwanted: bool) -> Option<Isolation> {
+pub(crate) fn isolation(unwanted: bool) -> Option<Isolation> {
     if unwanted {
         return None;
     }
@@ -141,7 +141,7 @@ fn line(text: &mut String, channel: &Detected) {
 }
 
 /// Names come from adapters and the network, and could have codes for the terminal.
-fn printable(text: &str) -> String {
+pub(crate) fn printable(text: &str) -> String {
     text.replace(char::is_control, "\u{FFFD}")
 }
 

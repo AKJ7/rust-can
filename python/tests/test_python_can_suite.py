@@ -15,7 +15,7 @@ import can.io.logger
 import can.io.player
 import pytest
 
-import rust_can
+from rust_can import plugin
 
 SOURCE = os.environ.get("PYTHON_CAN_SOURCE")
 if not SOURCE:
@@ -29,8 +29,8 @@ sys.modules.pop("test", None)
 from test import back2back_test, logformats_test  # noqa: E402
 
 FORMATS = ["ASC", "BLF", "CanutilsLog", "CSV", "MF4", "TRC"]
-READERS = {f"{name}Reader": getattr(rust_can, f"{name}Reader") for name in FORMATS}
-WRITERS = {f"{name}Writer": getattr(rust_can, f"{name}Writer") for name in FORMATS}
+READERS = {f"{name}Reader": getattr(plugin, f"{name}Reader") for name in FORMATS}
+WRITERS = {f"{name}Writer": getattr(plugin, f"{name}Writer") for name in FORMATS}
 
 
 BASE = logformats_test.TestAscFileFormat.__base__
@@ -38,12 +38,9 @@ set_up = BASE._setup_instance_helper
 
 
 def set_up_for_ours(self, writer, reader, **kwargs):
-    # There is no `log_event`, and only candump's logs can be appended to.
-    kwargs["check_comments"] = False
-    kwargs["test_append"] = writer is rust_can.CanutilsLogWriter
     # Without details, they are read as Linux gives them, as python-can does with such files.
     kwargs["check_error_frames"] = (
-        kwargs.get("check_error_frames", True) and writer is not rust_can.CanutilsLogWriter
+        kwargs.get("check_error_frames", True) and writer is not plugin.CanutilsLogWriter
     )
     set_up(self, writer, reader, **kwargs)
 
@@ -54,8 +51,8 @@ def swapped():
     with (
         mock.patch.multiple(can, **READERS, **WRITERS),
         mock.patch.object(BASE, "_setup_instance_helper", set_up_for_ours),
-        mock.patch.dict(can.io.player.MESSAGE_READERS, rust_can.io._READERS),
-        mock.patch.dict(can.io.logger.MESSAGE_WRITERS, rust_can.io._WRITERS),
+        mock.patch.dict(can.io.player.MESSAGE_READERS, plugin.io._READERS),
+        mock.patch.dict(can.io.logger.MESSAGE_WRITERS, plugin.io._WRITERS),
     ):
         yield
 

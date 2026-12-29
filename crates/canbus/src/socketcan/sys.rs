@@ -58,30 +58,15 @@ fn nanos(t: libc::timespec) -> Option<u64> {
     (total != 0).then_some(total)
 }
 
-/// Receives one frame, without waiting on a non-blocking socket. A longer one than fits is
-/// cut off.
-pub(super) fn receive(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> io::Result<Received> {
-    let mut control = Control { bytes: [0; 128] };
-    let mut iov = libc::iovec {
-        iov_base: bytes.as_mut_ptr().cast(),
-        iov_len: bytes.len(),
-    };
-    // SAFETY: a `msghdr` of zeros is valid: no name, no buffers.
-    let mut msg: libc::msghdr = unsafe { mem::zeroed() };
-    msg.msg_iov = &raw mut iov;
-    msg.msg_iovlen = 1;
-    msg.msg_control = (&raw mut control).cast();
-    #[allow(clippy::useless_conversion, clippy::cast_possible_truncation)]
-    {
-        msg.msg_controllen = mem::size_of::<Control>() as _; // the type varies by libc
-    }
-    // SAFETY: `msg` points to live buffers of the lengths it gives.
-    let n = unsafe { libc::recvmsg(fd.as_raw_fd(), &raw mut msg, 0) };
-    let len = usize::try_from(n).map_err(|_| io::Error::last_os_error())?;
-
+/// What the kernel says about a received frame.
+///
+/// # Safety
+///
+/// The kernel filled in `msg`, and the buffers it points to are still alive.
+unsafe fn received(len: usize, msg: &libc::msghdr) -> Received {
     let (mut software, mut hardware) = (None, None);
     // SAFETY: the kernel filled in `msg`, and its control buffer is still alive.
-    let mut header = unsafe { libc::CMSG_FIRSTHDR(&raw const msg) };
+    let mut header = unsafe { libc::CMSG_FIRSTHDR(msg) };
     while !header.is_null() {
         // SAFETY: not null, so it points to a header in the control buffer.
         let head = unsafe { header.read() };
@@ -104,15 +89,182 @@ pub(super) fn receive(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> io::Result<Receiv
             hardware = nanos(times[2]);
         }
         // SAFETY: `header` is from this `msg`.
-        header = unsafe { libc::CMSG_NXTHDR(&raw const msg, header) };
+        header = unsafe { libc::CMSG_NXTHDR(msg, header) };
     }
-    Ok(Received {
+    Received {
         len,
         own: msg.msg_flags & libc::MSG_CONFIRM != 0,
         local: msg.msg_flags & libc::MSG_DONTROUTE != 0,
         software,
         hardware,
-    })
+    }
+}
+
+/// Room for several frames, to receive them with one system call.
+pub(super) struct Buffers {
+    /// How long a frame can be.
+    size: usize,
+    bytes: Vec<u8>,
+    control: Vec<Control>,
+}
+
+impl Buffers {
+    pub(super) fn new(frames: usize, size: usize) -> Self {
+        Self {
+            size,
+            bytes: vec![0; frames * size],
+            control: (0..frames).map(|_| Control { bytes: [0; 128] }).collect(),
+        }
+    }
+
+    /// Receives up to `max` frames, or as many as there is room for, without waiting on a
+    /// non-blocking socket. Calls `each` with every one of them.
+    pub(super) fn receive(
+        &mut self,
+        fd: BorrowedFd<'_>,
+        max: usize,
+        mut each: impl FnMut(&Received, &[u8]),
+    ) -> io::Result<usize> {
+        let mut iovs: Vec<libc::iovec> = self
+            .bytes
+            .chunks_exact_mut(self.size)
+            .take(max)
+            .map(|bytes| libc::iovec {
+                iov_base: bytes.as_mut_ptr().cast(),
+                iov_len: bytes.len(),
+            })
+            .collect();
+        let mut messages: Vec<libc::mmsghdr> = iovs
+            .iter_mut()
+            .zip(&mut self.control)
+            .map(|(iov, control)| {
+                // SAFETY: an `mmsghdr` of zeros is valid: no name, no buffers.
+                let mut message: libc::mmsghdr = unsafe { mem::zeroed() };
+                message.msg_hdr.msg_iov = iov;
+                message.msg_hdr.msg_iovlen = 1;
+                message.msg_hdr.msg_control = std::ptr::from_mut(control).cast();
+                #[allow(clippy::useless_conversion, clippy::cast_possible_truncation)]
+                {
+                    // The type varies by libc.
+                    message.msg_hdr.msg_controllen = mem::size_of::<Control>() as _;
+                }
+                message
+            })
+            .collect();
+        #[allow(clippy::cast_possible_truncation)] // a few dozen
+        // SAFETY: `messages` has as many headers as it says, which point to live buffers of
+        // the lengths they give.
+        let n = unsafe {
+            libc::recvmmsg(
+                fd.as_raw_fd(),
+                messages.as_mut_ptr(),
+                messages.len() as libc::c_uint,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        let count = usize::try_from(n).map_err(|_| io::Error::last_os_error())?;
+        for (message, bytes) in messages[..count].iter().zip(self.bytes.chunks(self.size)) {
+            let len = (message.msg_len as usize).min(self.size);
+            // SAFETY: the kernel filled in this header, and `self` has its buffers.
+            each(&unsafe { received(len, &message.msg_hdr) }, &bytes[..len]);
+        }
+        Ok(count)
+    }
+}
+
+/// How many frames the kernel dropped because the socket's buffer was full. The counter
+/// starts again after 32 bits. Linux 4.12 has this.
+pub(super) fn dropped(fd: BorrowedFd<'_>) -> io::Result<u32> {
+    // From `linux/sock_diag.h`.
+    const SK_MEMINFO_DROPS: usize = 8;
+    const SK_MEMINFO_VARS: usize = 9;
+    let mut info = [0_u32; SK_MEMINFO_VARS];
+    #[allow(clippy::cast_possible_truncation)] // a few bytes
+    let mut len = mem::size_of_val(&info) as libc::socklen_t;
+    // SAFETY: there are as many bytes as `len` says.
+    let result = unsafe {
+        libc::getsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_MEMINFO,
+            info.as_mut_ptr().cast(),
+            &raw mut len,
+        )
+    };
+    if result < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if (len as usize) < mem::size_of_val(&info) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(info[SK_MEMINFO_DROPS])
+}
+
+/// Asks for a receive buffer of this many bytes, and returns how many there are now. Only
+/// `CAP_NET_ADMIN` may have more than `net.core.rmem_max`.
+pub(super) fn set_receive_buffer(fd: BorrowedFd<'_>, bytes: usize) -> io::Result<usize> {
+    // The kernel doubles it, to have room for what it stores with each frame.
+    let wanted = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX / 2);
+    let set = |name| {
+        #[allow(clippy::cast_possible_truncation)] // 4
+        // SAFETY: the kernel reads a `c_int`, and the length is its size.
+        let result = unsafe {
+            libc::setsockopt(
+                fd.as_raw_fd(),
+                libc::SOL_SOCKET,
+                name,
+                (&raw const wanted).cast(),
+                mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if result < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    };
+    set(libc::SO_RCVBUFFORCE).or_else(|_| set(libc::SO_RCVBUF))?;
+    let mut size: libc::c_int = 0;
+    #[allow(clippy::cast_possible_truncation)] // 4
+    let mut len = mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: there is room for a `c_int`, as `len` says.
+    let result = unsafe {
+        libc::getsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_RCVBUF,
+            (&raw mut size).cast(),
+            &raw mut len,
+        )
+    };
+    if result < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(usize::try_from(size).unwrap_or(0) / 2)
+}
+
+/// Receives one frame, without waiting on a non-blocking socket. A longer one than fits is
+/// cut off.
+pub(super) fn receive(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> io::Result<Received> {
+    let mut control = Control { bytes: [0; 128] };
+    let mut iov = libc::iovec {
+        iov_base: bytes.as_mut_ptr().cast(),
+        iov_len: bytes.len(),
+    };
+    // SAFETY: a `msghdr` of zeros is valid: no name, no buffers.
+    let mut msg: libc::msghdr = unsafe { mem::zeroed() };
+    msg.msg_iov = &raw mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = (&raw mut control).cast();
+    #[allow(clippy::useless_conversion, clippy::cast_possible_truncation)]
+    {
+        msg.msg_controllen = mem::size_of::<Control>() as _; // the type varies by libc
+    }
+    // SAFETY: `msg` points to live buffers of the lengths it gives.
+    let n = unsafe { libc::recvmsg(fd.as_raw_fd(), &raw mut msg, 0) };
+    let len = usize::try_from(n).map_err(|_| io::Error::last_os_error())?;
+    // SAFETY: the kernel filled in `msg`, whose buffers are still alive.
+    Ok(unsafe { received(len, &msg) })
 }
 
 fn set_option(fd: BorrowedFd<'_>, name: libc::c_int, value: &[u8]) -> io::Result<()> {

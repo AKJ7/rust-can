@@ -28,9 +28,9 @@ use super::at::{Elm, LISTEN, Output, hex, hex_bytes, is_failure};
 use super::worker::{Driver, Sink, Worker};
 use crate::detect::{DetectOptions, Detected};
 use crate::{
-    Bus, BusConfig, BusInfo, BusState, Capabilities, DataFrame, Error, ErrorClass, ErrorFrame,
-    ErrorKind, Filter, Frame, Id, IdExt as _, Message, Options, Protocol, RemoteFrame, Result,
-    SoftwareFilters, Timestamp, id,
+    Bus, BusConfig, BusInfo, BusState, BusStats, Capabilities, DataFrame, Error, ErrorClass,
+    ErrorFrame, ErrorKind, Filter, Frame, Id, IdExt as _, Message, Options, Protocol, RemoteFrame,
+    Result, SoftwareFilters, Timestamp, id,
 };
 
 const NAME: &str = "elm327";
@@ -215,6 +215,22 @@ impl Bus for Elm327Bus {
 
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         self.filters.recv(timeout, |t| self.worker.recv(t))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.worker.recv_batch(m, max, t)
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(self.worker.stats())
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

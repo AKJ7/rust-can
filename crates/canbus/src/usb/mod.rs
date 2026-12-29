@@ -48,8 +48,8 @@ use std::time::Duration;
 
 use crate::wire::{Queue, is_timeout, lock};
 use crate::{
-    Bus, BusInfo, BusState, Channel, Direction, Error, ErrorKind, Filter, Frame, Message, Result,
-    SoftwareFilters, Timestamp,
+    Bus, BusInfo, BusState, BusStats, Channel, Direction, Error, ErrorKind, Filter, Frame, Message,
+    Result, SoftwareFilters, Timestamp,
 };
 use device::{Device, Found};
 
@@ -325,6 +325,22 @@ impl Bus for UsbBus {
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         let queue = &self.inner.port().queue;
         self.filters.recv(timeout, |t| queue.pop(t))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.inner.port().queue.pop_batch(m, max, t)
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(self.inner.port().queue.stats())
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

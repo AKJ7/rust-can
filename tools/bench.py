@@ -8,6 +8,7 @@
   long a frame takes to another process and back.
 - Log files: python-can writes a file in each format, both read it, and rust-can writes the
   same messages. Everybody's files are checked, by count and checksum.
+- Batches: rust-can reads the same files into columns.
 
 SocketCAN is measured on a vcan interface in a network namespace of its own, as in
 test-vcan.sh. Without Linux, the vcan module or the right to do that, it is left out.
@@ -298,6 +299,7 @@ def main() -> None:
                 except (OSError, subprocess.CalledProcessError) as e:
                     print(f"SocketCAN is left out: {e}", file=sys.stderr)
             results[name] |= run([*half, "files", directory, *FORMATS], cpus)
+        batches = run([*halves["rust"], "batches", directory, *FORMATS], cpus)
 
         expected = results["python"]["expected"]
         for extension in FORMATS:
@@ -314,7 +316,11 @@ def main() -> None:
     print(f"python-can {can.__version__}, Python {platform.python_version()}\n")
     print(table("Time per frame", BUSES, "", results), end="\n\n")
     print(table("Read, per message", FORMATS, "read ", results), end="\n\n")
-    print(table("Write, per message", FORMATS, "write ", results))
+    print(table("Write, per message", FORMATS, "write ", results), end="\n\n")
+    print("| Read in batches of columns | Messages per second |\n| --- | --- |")
+    for extension, label in FORMATS.items():
+        rate = 1e3 / float(batches[f"read batches {extension}"])
+        print(f"| {label} | {rate:.1f} million |")
 
 
 COMMANDS = {

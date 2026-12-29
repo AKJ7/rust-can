@@ -35,8 +35,8 @@ use crate::ffi::EventWaiter;
 use crate::frame::{dlc_to_len, len_to_dlc};
 use crate::vendor::{self, Clock, RawFrame, Reading, Receiver};
 use crate::{
-    Bus, BusConfig, BusInfo, BusState, Capabilities, ControllerState, Direction, Error, ErrorClass,
-    ErrorFrame, ErrorKind, Filter, Frame, IdExt as _, Message, Options, Protocol,
+    Bus, BusConfig, BusInfo, BusState, BusStats, Capabilities, ControllerState, Direction, Error,
+    ErrorClass, ErrorFrame, ErrorKind, Filter, Frame, IdExt as _, Message, Options, Protocol,
     ProtocolViolation, Result, SoftwareFilters, Timing,
 };
 use sys::{Driver, EventError, Msg};
@@ -425,6 +425,8 @@ impl PcanBus {
             .with_capabilities(capabilities);
         info.data_bitrate = data_bitrate;
         info.device = describe(driver, handle);
+        info.firmware = driver.get_text(handle, sys::FIRMWARE_VERSION);
+        info.driver = library_version(driver).map(|v| format!("PCAN-Basic {v}"));
 
         let opened = vendor::wall_clock();
         Ok(Self {
@@ -485,7 +487,8 @@ impl PcanBus {
             return Err(self.setup.error(ErrorKind::Closed, what, status));
         }
         if has(sys::OVERRUN) {
-            return Err(vendor::messages_lost().with_code(status.into()));
+            let error = vendor::messages_lost().with_code(status.into());
+            return Ok(Reading::Lost(error));
         }
         if has(sys::BUS_OFF) {
             let what = "can't receive";
@@ -613,6 +616,22 @@ impl Bus for PcanBus {
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         self.filters
             .recv(timeout, |t| self.receiver.recv(t, |wait| self.read(wait)))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.receiver.recv_batch(m, max, t, |wait| self.read(wait))
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(self.receiver.stats())
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {
@@ -795,9 +814,14 @@ pub(crate) fn detect(_: &DetectOptions) -> Result<Vec<Detected>> {
 /// The library, and its version.
 pub(crate) fn check() -> Result<String> {
     let driver = Driver::load(None)?;
-    let version = driver.get_text(0, sys::API_VERSION).unwrap_or_default();
+    let version = library_version(driver).unwrap_or_default();
+    Ok(detect::library(driver.path(), &version))
+}
+
+fn library_version(driver: Driver) -> Option<String> {
+    let version = driver.get_text(0, sys::API_VERSION)?;
     // With spaces after the commas.
-    Ok(detect::library(driver.path(), &version.replace(", ", ".")))
+    Some(version.replace(", ", "."))
 }
 
 #[cfg(test)]

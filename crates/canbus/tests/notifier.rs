@@ -389,3 +389,38 @@ mod asynchronous {
         assert!(stopped.expect("the reader was not stopped").is_none());
     }
 }
+
+#[test]
+fn listeners_are_told_what_the_bus_lost() {
+    #[derive(Default)]
+    struct Slow(Arc<Mutex<(u32, Vec<String>)>>);
+    impl Listener for Slow {
+        fn on_message(&mut self, _: &Message) {
+            thread::sleep(Duration::from_millis(1));
+            self.0.lock().unwrap().0 += 1;
+        }
+        fn on_error(&mut self, error: &Error) {
+            self.0.lock().unwrap().1.push(error.message().to_owned());
+        }
+    }
+    let config = || BusConfig::virtual_("notifier-losses");
+    let from = config().open().unwrap();
+    let bus = config().with_extra("rx_queue_size", 10).open().unwrap();
+    let slow = Slow::default();
+    let seen = Arc::clone(&slow.0);
+    let notifier = Notifier::new([bus]).with_inline(slow).start().unwrap();
+    for i in 0..200_u8 {
+        let frame = DataFrame::new(id::standard(1).unwrap(), &[i]).unwrap();
+        from.send(&frame.into(), None).unwrap();
+    }
+    thread::sleep(Duration::from_millis(500));
+    notifier.stop().unwrap();
+    let seen = seen.lock().unwrap();
+    let lost = seen.1.iter().map(|text| {
+        let number = text.split(' ').next().unwrap();
+        number.parse::<u32>().expect(text)
+    });
+    let lost: u32 = lost.sum();
+    assert!(lost > 0);
+    assert_eq!(seen.0 + lost, 200, "{:?}", seen.1);
+}

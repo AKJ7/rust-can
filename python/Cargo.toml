@@ -1,6 +1,6 @@
 [package]
 name = "rust-can-python"
-description = "The backends and log files of rust-can for python-can"
+description = "CAN and LIN buses, log files and protocols of rust-can for Python"
 version = "0.5.0"
 edition = "2024"
 rust-version = "1.85"
@@ -29,7 +29,11 @@ canbus = { package = "rust-can", path = "../crates/canbus", default-features = f
     "canexplorer_remote", "tls", "panda_udp",
     "elm327", "elm327_kline", "elm327_vpw", "j1708", "kline_raw",
 ] }
-canbus-io = { package = "rust-can-io", path = "../crates/canbus-io", features = ["blf", "gz", "mf4"] }
+canbus-io = { package = "rust-can-io", path = "../crates/canbus-io", features = ["blf", "gz", "mf4", "sqlite"] }
+canbus-isotp = { package = "rust-can-isotp", path = "../crates/canbus-isotp" }
+canbus-j1939 = { package = "rust-can-j1939", path = "../crates/canbus-j1939" }
+canbus-canopen = { package = "rust-can-canopen", path = "../crates/canbus-canopen" }
+canbus-uds = { package = "rust-can-uds", path = "../crates/canbus-uds" }
 log = "0.4"
 # python-can needs Python 3.9, which is at its end
 pyo3 = { version = "0.30", features = ["abi3-py310"] }

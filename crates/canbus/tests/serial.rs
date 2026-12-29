@@ -834,7 +834,7 @@ mod gvret {
         assert_eq!(first.info().bitrate, Some(500_000));
         assert_eq!(second.info().bitrate, Some(250_000));
         assert!(second.info().channel.ends_with("@1"));
-        assert!(first.info().device.as_deref().unwrap().contains("650"));
+        assert!(first.info().firmware.as_deref().unwrap().contains("650"));
 
         second.send(&data(1, &[1]), SECOND).unwrap();
         assert_eq!(next(&*other_second).frame, data(1, &[1]));

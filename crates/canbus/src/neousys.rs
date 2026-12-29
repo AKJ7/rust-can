@@ -314,6 +314,7 @@ pub(crate) fn open(config: &BusConfig) -> Result<Box<dyn Bus>> {
 }
 
 impl Driver for Neousys {
+    const TELLS_LOSSES: bool = true;
     const KNOWS_WHY: bool = false;
 
     fn write(&self, frame: &Outgoing) -> Result<bool> {

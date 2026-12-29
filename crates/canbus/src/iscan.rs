@@ -158,6 +158,8 @@ fn operation(doing: &str, code: u8) -> Error {
 }
 
 impl Driver for Iscan {
+    const TELLS_LOSSES: bool = true;
+
     fn write(&self, frame: &Outgoing) -> Result<bool> {
         let message = RawMessage {
             id: frame.id,
@@ -206,7 +208,7 @@ impl Driver for Iscan {
                 thread::sleep(wait.min(self.pause));
                 Ok(Reading::Empty)
             }
-            BUFFER_OVERRUN | DATA_OVERRUN => Err(messages_lost()),
+            BUFFER_OVERRUN | DATA_OVERRUN => Ok(Reading::Lost(messages_lost())),
             code => Err(operation("can't receive", code)),
         }
     }

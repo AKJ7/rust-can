@@ -29,9 +29,9 @@ use std::time::{Duration, Instant};
 use crate::detect::{DetectOptions, Detected};
 use crate::wire::{Queue, is_timeout, lock, write_command};
 use crate::{
-    Bus, BusConfig, BusInfo, Capabilities, Channel, DataFrame, Error, ErrorFrame, ErrorKind,
-    FdFrame, Filter, Frame, Id, IdExt as _, Message, Options, Protocol, Result, SoftwareFilters,
-    Timestamp, TimestampSource, id,
+    Bus, BusConfig, BusInfo, BusStats, Capabilities, Channel, DataFrame, Error, ErrorFrame,
+    ErrorKind, FdFrame, Filter, Frame, Id, IdExt as _, Message, Options, Protocol, Result,
+    SoftwareFilters, Timestamp, TimestampSource, id,
 };
 
 const DEFAULT_PORT: u16 = 29536;
@@ -275,6 +275,22 @@ impl Bus for SocketcandBus {
 
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         self.filters.recv(timeout, |t| self.queue.pop(t))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.queue.pop_batch(m, max, t)
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(self.queue.stats())
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

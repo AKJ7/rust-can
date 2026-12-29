@@ -5,6 +5,7 @@
 mod bridge;
 mod bus_args;
 mod detect;
+mod hwtest;
 mod logconvert;
 mod logger;
 mod output;
@@ -52,6 +53,8 @@ enum Command {
     Detect(detect::DetectArgs),
     /// Show which interfaces can work here, and with which libraries
     Check(detect::CheckArgs),
+    /// Test two adapters that are on one cable, and write a report
+    Hwtest(hwtest::Args),
     #[command(name = detect::ANSWER, hide = true)]
     Answer { question: String },
     /// Print a script that completes these commands in a shell
@@ -86,6 +89,7 @@ fn run(cli: Cli, env: &Env) -> Result<()> {
             detect::check(&args, env);
             Ok(())
         }
+        Command::Hwtest(args) => hwtest::run(&args, env),
         Command::Answer { question } => {
             canbus::detect::Isolation::serve(&question);
             Ok(())

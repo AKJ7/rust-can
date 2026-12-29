@@ -279,7 +279,7 @@ impl Writer {
     }
 
     /// A line that is not a message or has been formatted.
-    fn event(&self, out: &mut String, time: u64, text: &str) {
+    fn put(&self, out: &mut String, time: u64, text: &str) {
         // Clocks of several buses may disagree a little about which was first.
         let time = micros(time).saturating_sub(self.start);
         let _ = writeln!(out, " {}.{:06} {text}", time / 1_000_000, time % 1_000_000);
@@ -307,7 +307,7 @@ impl Encoder for Writer {
         out.push_str("base hex  timestamps absolute\ninternal events logged\n");
         if start.is_some() {
             let _ = writeln!(out, "Begin Triggerblock {date}");
-            self.event(out, self.start * 1000, "Start of measurement");
+            self.put(out, self.start * 1000, "Start of measurement");
         }
     }
 
@@ -346,7 +346,14 @@ impl Encoder for Writer {
             }
             _ => return Err("ASC files can't hold CAN XL frames"),
         };
-        self.event(out, msg.timestamp.as_nanos(), &text);
+        self.put(out, msg.timestamp.as_nanos(), &text);
+        Ok(())
+    }
+
+    fn event(&mut self, out: &mut String, time: u64, text: &str) -> Result<(), &'static str> {
+        // It is a line of its own, whatever is in it.
+        let text: Vec<&str> = text.split_whitespace().collect();
+        self.put(out, time, &text.join(" "));
         Ok(())
     }
 

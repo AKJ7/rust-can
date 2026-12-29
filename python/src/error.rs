@@ -7,8 +7,10 @@ use canbus::{Error, ErrorKind};
 use pyo3::exceptions::{PyNotImplementedError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 
-/// The exception that python-can has for an error of a bus.
-pub(crate) fn bus_error(py: Python<'_>, error: &Error) -> PyErr {
+use crate::message::Flavour;
+
+/// The exception for an error of a bus.
+pub(crate) fn bus_error(py: Python<'_>, flavour: Flavour, error: &Error) -> PyErr {
     let class = match error.kind() {
         ErrorKind::Unavailable => "CanInterfaceNotImplementedError",
         ErrorKind::Initialization => "CanInitializationError",
@@ -20,7 +22,7 @@ pub(crate) fn bus_error(py: Python<'_>, error: &Error) -> PyErr {
         _ => "CanOperationError",
     };
     let exception = py
-        .import("can.exceptions")
+        .import(flavour.exceptions())
         .and_then(|module| module.getattr(class))
         .and_then(|class| class.call1((error.message(), error.code())));
     match exception {

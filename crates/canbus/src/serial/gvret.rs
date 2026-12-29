@@ -134,7 +134,9 @@ impl GvretConfig {
             info = info.with_bitrate(settings.bitrate);
         }
         if let Some(build) = device.build {
-            info = info.with_device(format!("GVRET build {build}"));
+            info = info
+                .with_device("GVRET adapter")
+                .with_firmware(format!("build {build}"));
         }
         let bus = self.bus;
         link.into_bus(BusProtocol {

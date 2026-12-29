@@ -30,11 +30,26 @@ In code, the crate is called `canbus`.
 - **`rust-can-j1939`** has SAE J1939, the protocol of trucks, buses and farm machines.
 - **`rust-can-canopen`** has CANopen, the protocol of machines and drives, for devices and
   masters.
+- **`rust-can-uds`** has UDS, to diagnose and flash control units.
 - **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
 - **`rust-can-bridge32`** runs 32-bit J2534 and RP1210 drivers for 64-bit programs.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
 
 ## Recording and sending
+
+`recv_batch` takes many messages at once, for programs that show or record everything, and
+`stats` says how many were lost because the program was too slow. `FrameBatch` has messages as
+columns, as numpy and CANExplorer do:
+
+```rust
+let bus = BusConfig::new("socketcan", "can0").with_extra("receive_buffer", 4_000_000).open()?;
+let (mut messages, mut columns) = (Vec::new(), FrameBatch::new());
+bus.recv_batch(&mut messages, 4096, None)?; // waits only for the first
+columns.extend(messages.drain(..));
+if let Some(lost @ 1..) = bus.stats()?.rx_dropped {
+    eprintln!("{lost} messages were lost");
+}
+```
 
 A `Notifier` passes what it receives to any number of listeners, and `Periodic` sends at a
 fixed period:
@@ -62,6 +77,7 @@ can logger -i socketcan -c can0 -f drive.blf       # record until Ctrl+C
 can player -i socketcan -c can0 drive.blf          # replay with the recorded times
 can viewer -i slcan -c /dev/ttyACM0 -b 500k        # a live table
 can logconvert drive.blf drive.asc
+can hwtest pcan:PCAN_USBBUS1@500k socketcan:can0@500k   # do these two adapters work?
 ```
 
 [Its README](crates/canbus-cli/README.md) has the rest.
@@ -79,6 +95,27 @@ let mut ecu = IsoTp::new(bus, address, Config::default())?;
 ecu.send(&[0x22, 0xF1, 0x90])?;
 let answer = ecu.recv(Some(Duration::from_secs(1)))?;
 ```
+
+## UDS
+
+`rust-can-uds` has a method for each service of UDS (ISO 14229). It waits when a control unit
+needs longer, and keeps the session alive in the background:
+
+```rust
+use canbus_uds::{Client, Flash, Image, Session, StatusMask};
+
+let ecu = Client::new(IsoTp::new(bus, address, Config::default())?);
+ecu.session(Session::EXTENDED)?;
+ecu.keep_alive(Duration::from_secs(2))?;
+let vin = ecu.read_data(0xF190)?;
+for dtc in ecu.read_dtcs(StatusMask::CONFIRMED)? {
+    println!("{dtc}");
+}
+let image = Image::parse(&std::fs::read_to_string("firmware.hex")?)?;
+Flash::new().with_security(0x11, key).run(&ecu, &image, |progress| println!("{progress}"))?;
+```
+
+It also asks several control units at once, and has a simulated one for tests.
 
 ## J1939
 
@@ -167,8 +204,9 @@ newer. The virtual bus has them too, and candump's log files.
 
 ## Python
 
-[python/](python) is a plugin for python-can: its programs can then use the backends here,
-such as `interface="rust_pcan"`, and read and write log files faster.
+[python/](python) has the buses, log files and protocols for Python, with python-can's names, so
+that `import rust_can as can` is enough for many programs. It is also a plugin for python-can,
+whose programs can then use the backends here, such as `interface="rust_pcan"`.
 
 ## Speed
 
@@ -211,6 +249,10 @@ adapter or the time that frames take on a real bus.
 | TRC | 552 ns | 2.8 µs | 5.0× |
 | CSV | 213 ns | 532 ns | 2.5× |
 | SQLite | 478 ns | 1.2 µs | 2.4× |
+
+Log files are read into the columns of a `FrameBatch` at 2 to 15 million messages per second.
+On eight `vcan` interfaces at once, 200,000 frames per second are received without a loss
+(`tools/bench-load.sh`).
 
 rust-can's MF4 file was a quarter larger than python-can's; the others were about the same size.
 
@@ -267,6 +309,8 @@ are on by default.
 <!-- backend status: end -->
 
 - **stable:** passes the conformance suite on the real thing.
+- **tested on …:** passed `can hwtest` on these adapters. The reports are in
+  [docs/hardware-reports](docs/hardware-reports), and new ones are welcome.
 - **simulated:** passes it against a stand-in, but has not been tried on hardware here.
 - **experimental:** neither.
 

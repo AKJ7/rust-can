@@ -74,26 +74,41 @@ impl Inbox {
         timeout: Option<Duration>,
         mut read: impl FnMut() -> Result<Batch>,
     ) -> Result<Option<Message>> {
-        self.receiver.recv(timeout, |wait| {
-            if let Some(msg) = lock(&self.waiting).pop_front() {
-                return Ok(Reading::Message(msg));
+        self.receiver
+            .recv(timeout, |wait| self.next(wait, &mut read))
+    }
+
+    /// The same for `Bus::recv_batch`.
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+        mut read: impl FnMut() -> Result<Batch>,
+    ) -> Result<usize> {
+        self.receiver
+            .recv_batch(messages, max, timeout, |wait| self.next(wait, &mut read))
+    }
+
+    fn next(&self, wait: Duration, read: &mut impl FnMut() -> Result<Batch>) -> Result<Reading> {
+        if let Some(msg) = lock(&self.waiting).pop_front() {
+            return Ok(Reading::Message(msg));
+        }
+        let batch = read()?;
+        let now = Timestamp::now();
+        let mut waiting = lock(&self.waiting);
+        for raw in batch.messages {
+            waiting.push_back(self.message(&raw, now)?);
+        }
+        match (waiting.pop_front(), batch.lost) {
+            (Some(msg), true) => Ok(Reading::AfterLoss(msg)),
+            (Some(msg), false) => Ok(Reading::Message(msg)),
+            (None, true) => Ok(Reading::Lost(messages_lost())),
+            (None, false) => {
+                drop(waiting);
+                Ok(nothing_yet(wait))
             }
-            let batch = read()?;
-            let now = Timestamp::now();
-            let mut waiting = lock(&self.waiting);
-            for raw in batch.messages {
-                waiting.push_back(self.message(&raw, now)?);
-            }
-            match (waiting.pop_front(), batch.lost) {
-                (Some(msg), true) => Ok(Reading::AfterLoss(msg)),
-                (Some(msg), false) => Ok(Reading::Message(msg)),
-                (None, true) => Err(messages_lost()),
-                (None, false) => {
-                    drop(waiting);
-                    Ok(nothing_yet(wait))
-                }
-            }
-        })
+        }
     }
 
     fn message(&self, raw: &Raw, now: Timestamp) -> Result<Message> {

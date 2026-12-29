@@ -201,6 +201,8 @@ fn operation(doing: &str, code: i32) -> Error {
 }
 
 impl Driver for Usb2can {
+    const TELLS_LOSSES: bool = true;
+
     fn write(&self, frame: &Outgoing) -> Result<bool> {
         let message = CanalMessage {
             flags: SENDING | flags(&[(frame.extended, EXTENDED), (frame.remote, REMOTE)]),
@@ -251,7 +253,7 @@ impl Driver for Usb2can {
             }
             .build()?,
             FIFO_EMPTY | RECEIVE_EMPTY | TIMEOUT => return Ok(Reading::Empty),
-            OVERRUN => return Err(messages_lost()),
+            OVERRUN => return Ok(Reading::Lost(messages_lost())),
             22 => violation(ProtocolViolation::Stuff).into(),
             23 => violation(ProtocolViolation::Form).into(),
             24 => violation(ProtocolViolation::Ack).into(),

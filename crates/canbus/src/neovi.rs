@@ -606,6 +606,7 @@ pub(crate) fn check() -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_pointer_width = "64")]
     use std::mem::offset_of;
 
     use super::*;

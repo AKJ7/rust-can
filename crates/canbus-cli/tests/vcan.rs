@@ -109,3 +109,38 @@ fn recording_what_is_played_and_bridged() {
     assert_eq!(header.objects as usize, expected.len());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The bridge stands for the cable.
+#[test]
+fn testing_two_interfaces() {
+    let Some(_interfaces) = Interfaces::new(&["cli2", "cli3"]) else {
+        return;
+    };
+    let bridge = can("bridge -i socketcan -c cli2 --fd --to -i socketcan -c cli3 --fd")
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    thread::sleep(Duration::from_millis(500));
+    let report = std::env::temp_dir().join(format!("canbus-hwtest-{}.json", std::process::id()));
+    let test = can("hwtest socketcan:cli2@500k/2M socketcan:cli3@500k/2M --seconds 1 --report")
+        .arg(&report)
+        .output()
+        .unwrap();
+    interrupt(bridge);
+    let printed = String::from_utf8(test.stdout).unwrap();
+    assert!(test.status.success(), "{printed}");
+    let written = std::fs::read_to_string(&report).unwrap();
+    std::fs::remove_file(&report).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(json["passed"], true);
+    let skipped: Vec<_> = json["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|result| result["result"] == "skipped")
+        .map(|result| result["check"].as_str().unwrap())
+        .collect();
+    let expected = ["listen_only", "bus_errors", "bus_off"].map(|name| [name; 2]);
+    assert_eq!(skipped, expected.concat(), "{printed}");
+    assert!(!written.contains("cli2"), "{written}");
+}

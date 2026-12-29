@@ -3,11 +3,13 @@
 //! Neither depends on an async runtime.
 
 use alloc::boxed::Box;
-use core::future::Future;
-use core::pin::Pin;
+use alloc::vec::Vec;
+use core::future::{Future, poll_fn};
+use core::pin::{Pin, pin};
+use core::task::Poll;
 use core::time::Duration;
 
-use crate::bus::{BusInfo, BusState, CyclicTask, unsupported_state};
+use crate::bus::{BusInfo, BusState, BusStats, CyclicTask, unsupported_state};
 use crate::error::Result;
 use crate::filter::Filter;
 use crate::frame::Frame;
@@ -45,6 +47,51 @@ pub trait AsyncBus: Send + Sync {
     ///
     /// Those of [`Bus::recv`](crate::Bus::recv).
     fn recv(&self) -> impl Future<Output = Result<Message>> + Send;
+
+    /// Receives several messages at once: waits for the first, then takes what is already
+    /// there, up to `max`. Adds them to the end of `messages`, and returns how many there
+    /// were, which is only 0 if `max` is.
+    ///
+    /// Dropping the future loses nothing: what it received is in `messages`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Bus::recv_batch`](crate::Bus::recv_batch).
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+    ) -> impl Future<Output = Result<usize>> + Send {
+        async move {
+            if max == 0 {
+                return Ok(0);
+            }
+            messages.push(self.recv().await?);
+            for count in 1..max {
+                // Asks once. Dropping the future of `recv` loses no message.
+                let next = poll_fn(|cx| {
+                    Poll::Ready(match pin!(self.recv()).poll(cx) {
+                        Poll::Ready(result) => Some(result),
+                        Poll::Pending => None,
+                    })
+                });
+                match next.await {
+                    Some(msg) => messages.push(msg?),
+                    None => return Ok(count),
+                }
+            }
+            Ok(max)
+        }
+    }
+
+    /// What was lost since the bus was opened.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Bus::stats`](crate::Bus::stats).
+    fn stats(&self) -> Result<BusStats> {
+        Ok(BusStats::new())
+    }
 
     /// Replaces the receive filters. An empty list receives everything.
     ///
@@ -122,6 +169,15 @@ pub trait DynAsyncBus: Send + Sync {
     fn dyn_send<'a>(&'a self, frame: &'a Frame) -> BoxFuture<'a, Result<()>>;
     /// [`AsyncBus::recv`].
     fn dyn_recv(&self) -> BoxFuture<'_, Result<Message>>;
+    /// [`AsyncBus::recv_batch`].
+    fn dyn_recv_batch<'a>(
+        &'a self,
+        messages: &'a mut Vec<Message>,
+        max: usize,
+    ) -> BoxFuture<'a, Result<usize>>;
+    /// [`AsyncBus::stats`].
+    #[allow(clippy::missing_errors_doc)]
+    fn dyn_stats(&self) -> Result<BusStats>;
     /// [`AsyncBus::set_filters`].
     #[allow(clippy::missing_errors_doc)]
     fn dyn_set_filters(&self, filters: &[Filter]) -> Result<()>;
@@ -159,6 +215,18 @@ impl<B: AsyncBus> DynAsyncBus for B {
 
     fn dyn_recv(&self) -> BoxFuture<'_, Result<Message>> {
         Box::pin(self.recv())
+    }
+
+    fn dyn_recv_batch<'a>(
+        &'a self,
+        messages: &'a mut Vec<Message>,
+        max: usize,
+    ) -> BoxFuture<'a, Result<usize>> {
+        Box::pin(self.recv_batch(messages, max))
+    }
+
+    fn dyn_stats(&self) -> Result<BusStats> {
+        self.stats()
     }
 
     fn dyn_set_filters(&self, filters: &[Filter]) -> Result<()> {
@@ -205,6 +273,14 @@ impl AsyncBus for Box<dyn DynAsyncBus> {
 
     async fn recv(&self) -> Result<Message> {
         (**self).dyn_recv().await
+    }
+
+    async fn recv_batch(&self, messages: &mut Vec<Message>, max: usize) -> Result<usize> {
+        (**self).dyn_recv_batch(messages, max).await
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        (**self).dyn_stats()
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

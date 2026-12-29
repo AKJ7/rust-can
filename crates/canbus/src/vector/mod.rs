@@ -38,9 +38,9 @@ use crate::detect::{self, DetectOptions, Detected};
 use crate::frame::len_to_dlc;
 use crate::vendor::{self, Clock, RawFrame, Reading, Receiver, lock};
 use crate::{
-    Bus, BusConfig, BusInfo, BusState, Capabilities, Channel, ControllerState, Direction, Error,
-    ErrorClass, ErrorFrame, ErrorKind, Filter, Frame, IdExt as _, Message, Options, Protocol,
-    ProtocolViolation, Result, Samples, SoftwareFilters, Timing,
+    Bus, BusConfig, BusInfo, BusState, BusStats, Capabilities, Channel, ControllerState, Direction,
+    Error, ErrorClass, ErrorFrame, ErrorKind, Filter, Frame, IdExt as _, Message, Options,
+    Protocol, ProtocolViolation, Result, Samples, SoftwareFilters, Timing,
 };
 use sys::{CanMessage, ChannelInfo, ChipParams, Driver, FdConf, Port, Received, Status};
 
@@ -441,10 +441,12 @@ impl VectorBus {
                 rx_errors,
             } => match self.chip_state_changed(state) {
                 Some(frame) => frame.with_error_counts(tx_errors, rx_errors).into(),
-                None if event.after_loss => return Err(vendor::messages_lost()),
+                None if event.after_loss => return Ok(Reading::Lost(vendor::messages_lost())),
                 None => return Ok(Reading::Skip),
             },
-            Received::Other if event.after_loss => return Err(vendor::messages_lost()),
+            Received::Other if event.after_loss => {
+                return Ok(Reading::Lost(vendor::messages_lost()));
+            }
             Received::Other => return Ok(Reading::Skip),
         };
         let msg = Message::new(frame, self.clock.timestamp(event.time))
@@ -557,6 +559,22 @@ impl Bus for VectorBus {
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         self.filters
             .recv(timeout, |t| self.receiver.recv(t, |wait| self.read(wait)))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.receiver.recv_batch(m, max, t, |wait| self.read(wait))
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(self.receiver.stats())
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

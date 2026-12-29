@@ -13,6 +13,7 @@ can viewer -i kvaser -c 0 -b 500k                  # a live table
 can bridge -i socketcan -c can0 --to -i virtual -c test
 can send -i socketcan -c can0 123#DEADBEEF
 can logconvert in.trc out.blf
+can hwtest pcan:PCAN_USBBUS1@500k socketcan:can0@500k --report report.json
 can completions bash > /etc/bash_completion.d/can
 ```
 
@@ -32,6 +33,12 @@ can completions bash > /etc/bash_completion.d/can
   (`--skip 5`).
 - **`can viewer`** shows a row per identifier. `t` switches to a list of all messages,
   `space` pauses, and `q` quits.
+- **`can hwtest`** tests two adapters on one terminated cable with nothing else on it: frames of
+  every kind and length both ways, loss at 50 % and 90 % load, timestamps, own messages,
+  listen-only, filters and periodic sending. What an adapter can't do is skipped, and it says
+  so. `--disruptive` adds errors on the bus and bus-off. The report names the kinds of the
+  adapters and the versions of their drivers, but not whose they are. Only for CAN, not LIN or
+  K-Line.
 
 The exit code is 0 if all went well, 1 for an error, and 2 for wrong arguments.
 

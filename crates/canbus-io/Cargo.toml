@@ -14,6 +14,9 @@ readme = "README.md"
 [lib]
 name = "canbus_io"
 
+[package.metadata.docs.rs]
+all-features = true
+
 [features]
 default = ["blf", "gz"]
 # Vector's BLF files

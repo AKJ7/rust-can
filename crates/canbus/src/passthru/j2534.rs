@@ -33,8 +33,8 @@ use super::{Batch, Inbox, Raw, common_options, parts};
 use crate::detect::{DetectOptions, Detected};
 use crate::vendor::{self, DEFAULT_BITRATE, lock};
 use crate::{
-    Bus, BusConfig, BusInfo, Capabilities, Error, ErrorKind, Filter, Frame, Message, Options,
-    Protocol, Result, SoftwareFilters,
+    Bus, BusConfig, BusInfo, BusStats, Capabilities, Error, ErrorKind, Filter, Frame, Message,
+    Options, Protocol, Result, SoftwareFilters,
 };
 use registered::Device;
 pub(super) use sys::PassThru;
@@ -428,20 +428,21 @@ impl J2534Bus {
         // What came before the filters were complete. It doesn't matter if this fails.
         driver.ioctl(channel, sys::CLEAR_RX_BUFFER)?;
 
-        let mut description = device.name.clone();
-        if let (sys::OK, versions) = driver.read_version(number)? {
-            if let [firmware, dll, _] = &versions[..] {
-                description = format!("{description}, firmware {firmware}, driver {dll}");
-            }
-        }
-        let info = BusInfo::new("j2534", config.channel.as_str(), Protocol::Classic)
+        let versions = match driver.read_version(number)? {
+            (sys::OK, versions) => versions,
+            _ => Vec::new(),
+        };
+        let mut info = BusInfo::new("j2534", config.channel.as_str(), Protocol::Classic)
             .with_bitrate(config.bitrate)
-            .with_device(description)
+            .with_device(device.name.clone())
             .with_capabilities(
                 Capabilities::HARDWARE_TIMESTAMPS
                     | Capabilities::OWN_MESSAGES
                     | Capabilities::CONFIGURE,
             );
+        if let [firmware, dll, ..] = &versions[..] {
+            info = info.with_firmware(firmware).with_driver(dll);
+        }
         Ok(Self {
             info,
             connection: Mutex::new(connection),
@@ -543,6 +544,22 @@ impl Bus for J2534Bus {
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         self.filters
             .recv(timeout, |t| self.inbox.recv(t, || self.read()))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.inbox.recv_batch(m, max, t, || self.read())
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(self.inbox.receiver.stats())
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

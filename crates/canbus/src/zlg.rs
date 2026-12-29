@@ -26,7 +26,7 @@
 //! channels.
 #![allow(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CString, c_char, c_int, c_uint, c_void};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -92,6 +92,8 @@ const BRS: u8 = 0x01;
 const ESI: u8 = 0x02;
 /// The frame is one that this channel sent.
 const ECHO: u8 = 0x20;
+/// How many frames of each kind are read with one call.
+const BATCH: usize = 64;
 const SEND: u32 = 0;
 const SEND_AND_RECEIVE: u32 = 2;
 
@@ -116,6 +118,7 @@ struct Transmit<const N: usize> {
 
 /// `ZCAN_Receive_Data` and `ZCAN_ReceiveFD_Data`.
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct Receive<const N: usize> {
     frame: ZlgFrame<N>,
     /// In microseconds.
@@ -363,6 +366,67 @@ struct Zlg {
     has_fd: bool,
     own_messages: bool,
     clock: Mutex<DeviceClock>,
+    /// What was read, but not received yet.
+    read: Mutex<Waiting>,
+}
+
+type ReceiveFunction<const N: usize> =
+    unsafe extern "system" fn(*mut c_void, *mut Receive<N>, c_uint, c_int) -> c_uint;
+
+/// Frames in the order the adapter received them. The library keeps the two kinds apart, so
+/// they have to be put together again by their times.
+#[derive(Default)]
+struct Waiting {
+    classic: VecDeque<Receive<8>>,
+    fd: VecDeque<Receive<64>>,
+    /// Up to this time, no frame is missing that the library still has.
+    complete: u64,
+}
+
+/// The next frame of either kind.
+enum Next {
+    Classic(Receive<8>),
+    Fd(Receive<64>),
+}
+
+impl Waiting {
+    fn pop(&mut self) -> Option<Next> {
+        let time = |time: Option<u64>| time.filter(|t| *t <= self.complete);
+        let classic = time(self.classic.front().map(|f| f.time));
+        let fd = time(self.fd.front().map(|f| f.time));
+        match (classic, fd) {
+            (Some(c), Some(f)) if f < c => self.fd.pop_front().map(Next::Fd),
+            (Some(_), _) => self.classic.pop_front().map(Next::Classic),
+            (None, Some(_)) => self.fd.pop_front().map(Next::Fd),
+            (None, None) => None,
+        }
+    }
+
+    /// Reads more. `classic` and `fd` add frames, and return whether there may be more.
+    fn fill(
+        &mut self,
+        mut classic: impl FnMut(&mut VecDeque<Receive<8>>) -> bool,
+        mut fd: impl FnMut(&mut VecDeque<Receive<64>>) -> bool,
+    ) {
+        let last = |time: Option<u64>| time.unwrap_or(0);
+        let mut more_classic = classic(&mut self.classic);
+        // Older CAN FD frames than these have arrived by now...
+        let classic_time = last(self.classic.back().map(|f| f.time));
+        let more_fd = fd(&mut self.fd);
+        let fd_time = last(self.fd.back().map(|f| f.time));
+        if !self.fd.is_empty() && !more_classic {
+            // ... and older classic ones than those by now.
+            more_classic = classic(&mut self.classic);
+        }
+        self.complete = classic_time.max(fd_time);
+        if more_fd {
+            self.complete = self.complete.min(fd_time);
+        }
+        if more_classic {
+            let read = last(self.classic.back().map(|f| f.time));
+            self.complete = self.complete.min(read);
+        }
+    }
 }
 
 // SAFETY: the channel's handle is only used with the device's lock.
@@ -444,6 +508,7 @@ pub(crate) fn open(config: &BusConfig) -> Result<Box<dyn Bus>> {
         has_fd: channel.has_fd,
         own_messages: basics.own_messages,
         clock: Mutex::new(DeviceClock::new(1000, u64::MAX)),
+        read: Mutex::default(),
     };
     Ok(Box::new(DriverBus::new(info, basics.listen_only, driver)))
 }
@@ -481,6 +546,31 @@ impl<const N: usize> Receive<N> {
 }
 
 impl Zlg {
+    /// Reads up to [`BATCH`] frames of a kind. Returns whether there may be more.
+    fn read_kind<const N: usize>(
+        &self,
+        kind: u8,
+        receive: ReceiveFunction<N>,
+        frames: &mut VecDeque<Receive<N>>,
+    ) -> bool {
+        let mut buffer = [Receive::empty(); BATCH];
+        let room = c_uint::try_from(BATCH).unwrap_or(1);
+        let count = {
+            let _device = lock(&self.device.handle);
+            // SAFETY: the channel is open.
+            if unsafe { (self.device.api.ZCAN_GetReceiveNum)(self.channel.0, kind) } == 0 {
+                return false;
+            }
+            // SAFETY: there is room for as many frames as it says, and it doesn't wait.
+            unsafe { receive(self.channel.0, buffer.as_mut_ptr(), room, 0) }
+        };
+        // An error may be a number that is far too high.
+        let count = usize::try_from(count).unwrap_or(0);
+        let count = if count <= BATCH { count } else { 0 };
+        frames.extend(&buffer[..count]);
+        count == BATCH
+    }
+
     fn reading<const N: usize>(&self, received: &Receive<N>) -> Result<Reading> {
         let (f, fd) = (&received.frame, N > 8);
         let echo = f.flags & ECHO != 0;
@@ -530,27 +620,21 @@ impl Driver for Zlg {
     }
 
     fn read(&self, wait: Duration) -> Result<Reading> {
-        let api = self.device.api;
-        {
-            let _device = lock(&self.device.handle);
-            // SAFETY: the channel is open.
-            let waiting = |kind| unsafe { (api.ZCAN_GetReceiveNum)(self.channel.0, kind) > 0 };
-            if waiting(TYPE_CAN) {
-                let mut message = Receive::<8>::empty();
-                // SAFETY: there is room for one frame, and it doesn't wait.
-                if unsafe { (api.ZCAN_Receive)(self.channel.0, &raw mut message, 1, 0) } == 1 {
-                    return self.reading(&message);
-                }
-            }
-            if self.has_fd && waiting(TYPE_FD) {
-                let mut message = Receive::<64>::empty();
-                // SAFETY: as above.
-                if unsafe { (api.ZCAN_ReceiveFD)(self.channel.0, &raw mut message, 1, 0) } == 1 {
-                    return self.reading(&message);
-                }
-            }
+        let mut waiting = lock(&self.read);
+        let mut next = waiting.pop();
+        if next.is_none() {
+            let api = self.device.api;
+            waiting.fill(
+                |frames| self.read_kind(TYPE_CAN, api.ZCAN_Receive, frames),
+                |frames| self.has_fd && self.read_kind(TYPE_FD, api.ZCAN_ReceiveFD, frames),
+            );
+            next = waiting.pop();
         }
-        Ok(nothing_yet(wait))
+        match next {
+            Some(Next::Classic(frame)) => self.reading(&frame),
+            Some(Next::Fd(frame)) => self.reading(&frame),
+            None => Ok(nothing_yet(wait)),
+        }
     }
 }
 
@@ -586,6 +670,67 @@ mod tests {
         let config = offset_of!(InitConfig, config);
         assert_eq!(config + offset_of!(CanConfig, mode), 19);
         assert_eq!(config + offset_of!(FdConfig, mode), 25);
+    }
+
+    #[test]
+    fn frames_of_both_kinds_are_put_in_order() {
+        fn at<const N: usize>(time: u64) -> Receive<N> {
+            Receive {
+                time,
+                ..Receive::empty()
+            }
+        }
+        let times = |waiting: &mut Waiting| {
+            let next = std::iter::from_fn(|| waiting.pop());
+            let time = next.map(|next| match next {
+                Next::Classic(f) => f.time,
+                Next::Fd(f) => f.time,
+            });
+            time.collect::<Vec<_>>()
+        };
+        let mut waiting = Waiting::default();
+        // While it reads, 3 (classic) and then 5 (CAN FD) and 6 (classic) arrive.
+        let mut classic = VecDeque::from([vec![1], vec![3, 6]]);
+        waiting.fill(
+            |frames| {
+                frames.extend(classic.pop_front().unwrap().into_iter().map(at));
+                false
+            },
+            |frames| {
+                frames.extend([2, 4].map(at));
+                false
+            },
+        );
+        assert_eq!(times(&mut waiting), [1, 2, 3, 4]);
+        waiting.fill(
+            |_| false,
+            |frames| {
+                frames.extend([5].map(at));
+                false
+            },
+        );
+        assert_eq!(times(&mut waiting), [5, 6]);
+        // There are more classic frames than were read, so the later CAN FD frame waits.
+        waiting.fill(
+            |frames| {
+                frames.extend([7, 8].map(at));
+                true
+            },
+            |frames| {
+                frames.extend([10].map(at));
+                false
+            },
+        );
+        assert_eq!(times(&mut waiting), [7, 8]);
+        let mut classic = VecDeque::from([9]);
+        waiting.fill(
+            |frames| {
+                frames.extend(classic.pop_front().map(at));
+                false
+            },
+            |_| false,
+        );
+        assert_eq!(times(&mut waiting), [9, 10]);
     }
 
     #[test]

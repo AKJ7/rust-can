@@ -53,6 +53,7 @@ pub(super) const IOCTL_SET_LOCAL_TXACK: c_uint = 46;
 
 const CHANNELDATA_CHAN_NO_ON_CARD: c_int = 6;
 const CHANNELDATA_CARD_SERIAL_NO: c_int = 7;
+const CHANNELDATA_CARD_FIRMWARE_REV: c_int = 9;
 const CHANNELDATA_DEVDESCR_ASCII: c_int = 26;
 
 crate::vendor_library! {
@@ -189,6 +190,19 @@ impl Driver {
             serial,
             number: number + 1,
         })
+    }
+
+    /// The version of the adapter's firmware.
+    pub(super) fn firmware(self, channel: i32) -> Outcome<String> {
+        let mut version = 0u64;
+        let buffer = (&raw mut version).cast();
+        // SAFETY: the buffer has the 8 bytes that are given.
+        check(unsafe {
+            (self.0.canGetChannelData)(channel, CHANNELDATA_CARD_FIRMWARE_REV, buffer, 8)
+        })?;
+        // Four words: major, minor, release and build, from the most significant one.
+        let word = |number: u32| (version >> (16 * number)) & 0xFFFF;
+        Ok(format!("{}.{}.{}.{}", word(3), word(2), word(1), word(0)))
     }
 
     pub(super) fn open(self, channel: i32, flags: c_int) -> Outcome<Handle> {

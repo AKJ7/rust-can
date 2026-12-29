@@ -182,6 +182,7 @@ fn channels_are_found_by_serial_number() {
         bus.info().device.as_deref(),
         Some("Kvaser Simulator Pro 2xHS, S/N 1002 (#2)")
     );
+    assert_eq!(bus.info().firmware.as_deref(), Some("4.26.1.535"));
     assert_eq!(adapters.bitrates(5).0, 500_000);
     for missing in ["serial:1002/3", "serial:5", "99"] {
         let err = open(named(missing)).err().unwrap();

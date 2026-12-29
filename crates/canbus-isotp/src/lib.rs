@@ -35,6 +35,7 @@
 //!
 //! - `std` (default): [`IsoTp`]. Without it, the crate is `no_std` and needs `alloc`.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![no_std]
 #![forbid(unsafe_code)]
 

@@ -63,8 +63,8 @@ pub use transport::Port;
 use crate::clock::DeviceClock;
 use crate::wire::{Output, Queue, is_timeout, lock, write_command};
 use crate::{
-    Bus, BusConfig, BusInfo, BusState, Channel, Direction, Error, ErrorKind, Filter, Frame,
-    Message, Options, Result, SoftwareFilters, Timestamp,
+    Bus, BusConfig, BusInfo, BusState, BusStats, Channel, Direction, Error, ErrorKind, Filter,
+    Frame, Message, Options, Result, SoftwareFilters, Timestamp,
 };
 
 /// How long a write may take while opening and closing.
@@ -496,6 +496,22 @@ impl Bus for SerialBus {
 
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
         self.filters.recv(timeout, |t| self.queue.pop(t))
+    }
+
+    fn recv_batch(
+        &self,
+        messages: &mut Vec<Message>,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<usize> {
+        self.filters
+            .recv_batch(messages, max, timeout, |m, max, t| {
+                self.queue.pop_batch(m, max, t)
+            })
+    }
+
+    fn stats(&self) -> Result<BusStats> {
+        Ok(self.queue.stats())
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {

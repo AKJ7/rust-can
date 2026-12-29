@@ -135,6 +135,10 @@ pub unsafe extern "system" fn canGetChannelData(
     let data = match item {
         6 => (channel % 2).to_ne_bytes().to_vec(),
         7 => i64::from(1000 + channel / 2).to_ne_bytes().to_vec(),
+        // Version 4.26, build 1.535
+        9 => (4_u64 << 48 | 26 << 32 | 1 << 16 | 0x217)
+            .to_ne_bytes()
+            .to_vec(),
         26 => b"Kvaser Simulator Pro 2xHS\0".to_vec(),
         _ => return ERR_PARAM,
     };

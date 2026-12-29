@@ -8,7 +8,8 @@ from importlib.metadata import entry_points
 import can
 import pytest
 
-from rust_can import _native, interfaces
+from rust_can import _native
+from rust_can.plugin import interfaces
 
 
 def open_pair(channel, **kwargs):

@@ -3,6 +3,36 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor
 version may break existing code. All crates share their version.
 
+## Unreleased
+
+- **Receiving in batches:** `Bus::recv_batch` takes many messages at once, natively in SocketCAN
+  (`recvmmsg`), in the backends of vendors' libraries and in the serial, USB and network ones.
+  `FrameBatch` has messages as columns, in the layout of CANExplorer, and
+  `LogReader::read_batch` reads files into them. Async buses have the same.
+- **Lost frames:** `Bus::stats` says how many frames were dropped, and how often the adapter
+  reported an overrun, where that is known. `Notifier` tells its listeners about them with
+  `on_error_from`. SocketCAN has the option `receive_buffer`.
+- **`can hwtest`** tests two adapters on one cable and writes a report. `BusInfo` has the versions
+  of the firmware and driver, for some adapters. For `j2534` and `gvret`, they are no longer part
+  of `device`.
+- **UDS:** the new crate `rust-can-uds` has all services of ISO 14229, a client that keeps a
+  session alive, requests to several control units at once, flashing with Intel HEX and S-record
+  files, and a simulated control unit. The messages and `Exchange`, the protocol alone, also work
+  for `no_std`. Tested against `udsoncan` and the simulated control unit of CANExplorer.
+- **Python without python-can:** `rust_can` now has its own `Message`, `Bus`, `Notifier`,
+  `BitTiming`, readers, writers and exceptions, with python-can's names, and python-can is
+  optional. New are `recv_batch` with numpy columns, periodic messages that don't need the GIL,
+  CAN XL messages, and ISO-TP, J1939, CANopen and UDS. Most of python-can's own tests for these
+  classes pass with `rust_can` in its place; the few that don't are listed with their reasons.
+  - **Breaking:** the classes for log files with python-can's messages have moved, from
+    `rust_can` to `rust_can.plugin`. The names of the interfaces in python-can stay the same.
+  - **Breaking:** to use the plugin, install `rust-can-python[python-can]`.
+- **Log files:** `LogWriter::append` goes on with a BLF, candump, CSV, text or SQLite file, and
+  `write_event` puts comments into ASC and BLF files.
+- **Publishing:** a tag now publishes the crates and the Python package, once all tests have
+  passed. `docs/releasing.md` says how.
+- `zlg` gives classic and CAN FD frames in the order in which they arrived.
+
 ## 0.5.0 (2026-12-29)
 
 ISO-TP, J1939 and CANopen, and settings that can grow without breaking code. 0.3.0 and 0.4.0

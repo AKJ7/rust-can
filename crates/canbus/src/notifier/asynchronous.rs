@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tokio::task::JoinHandle;
 
-use super::{Dispatcher, Listeners, POLL, Worker, finish};
+use super::{BATCH, CHECK_LOSSES, Dispatcher, Listeners, Losses, POLL, Worker, finish};
 use crate::threaded::blocking;
 use crate::{DynAsyncBus, Listener, Result};
 
@@ -88,7 +88,10 @@ impl AsyncNotifier {
         let infos = self.buses.iter().map(|b| b.dyn_info().clone()).collect();
         let (dispatcher, workers) = self.listeners.start(infos)?;
         let dispatcher = Arc::new(dispatcher);
-        let start = |(index, bus)| tokio::spawn(receive(bus, index, Arc::clone(&dispatcher)));
+        let start = |(index, bus): (usize, Arc<dyn DynAsyncBus>)| {
+            let losses = Losses::new(bus.dyn_stats());
+            tokio::spawn(receive(bus, index, Arc::clone(&dispatcher), losses))
+        };
         Ok(RunningAsyncNotifier {
             tasks: self.buses.into_iter().enumerate().map(start).collect(),
             dispatcher: Some(dispatcher),
@@ -97,21 +100,31 @@ impl AsyncNotifier {
     }
 }
 
-async fn receive(bus: Arc<dyn DynAsyncBus>, index: usize, dispatcher: Arc<Dispatcher>) {
+async fn receive(
+    bus: Arc<dyn DynAsyncBus>,
+    index: usize,
+    dispatcher: Arc<Dispatcher>,
+    mut losses: Losses,
+) {
     let mut failing = false;
+    let mut messages = Vec::new();
     loop {
-        // Stopping cancels the task in one of the two awaits, so it loses no message.
-        match bus.dyn_recv().await {
-            Ok(msg) => {
-                failing = false;
-                dispatcher.message(index, msg);
+        // Stopping cancels the task in one of the two awaits, and receiving waits for nothing
+        // once it has a message, so none is lost.
+        let received = tokio::time::timeout(CHECK_LOSSES, bus.dyn_recv_batch(&mut messages, BATCH));
+        let result = received.await;
+        for msg in messages.drain(..) {
+            failing = false;
+            dispatcher.message(index, msg);
+        }
+        if let Ok(Err(e)) = result {
+            if dispatcher.error(index, e, &mut failing) {
+                return;
             }
-            Err(e) => {
-                if dispatcher.error(index, e, &mut failing) {
-                    return;
-                }
-                tokio::time::sleep(POLL).await;
-            }
+            tokio::time::sleep(POLL).await;
+        }
+        if losses.due() {
+            losses.report(index, bus.dyn_stats(), &dispatcher);
         }
     }
 }
