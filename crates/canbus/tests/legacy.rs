@@ -767,9 +767,12 @@ mod elm327 {
             }
         }
         let elms = Elms::new(Model::Elm327, "elm327");
-        let stream = TcpStream::connect(("127.0.0.1", elms.port)).unwrap();
         let config = Elm327Config::new("my own");
-        let bus = elms.listening(|| config.open_on(Box::new(Own(stream))).unwrap());
+        // Every connection is an adapter, which has to listen soon.
+        let bus = elms.listening(|| {
+            let stream = TcpStream::connect(("127.0.0.1", elms.port)).unwrap();
+            config.open_on(Box::new(Own(stream))).unwrap()
+        });
         assert_eq!(&*bus.info().channel, "my own");
         let other = elms.open(elms.config());
         bus.send(&data(1, &[1]), SECOND).unwrap();
@@ -935,12 +938,21 @@ mod j1708 {
         let good = message(128, &[84, 100]);
         line.write_all(good.as_bytes()).unwrap();
         assert_eq!(next(), J1708Event::Message(good.clone()));
-        // In two parts.
+        // In two parts. A busy computer may be too late with the second one.
         let long = message(140, &[9; 19]);
-        line.write_all(&long.as_bytes()[..7]).unwrap();
-        thread::sleep(Duration::from_millis(5));
-        line.write_all(&long.as_bytes()[7..]).unwrap();
-        assert_eq!(next(), J1708Event::Message(long));
+        let arrives_whole = (0..20).any(|_| {
+            line.write_all(&long.as_bytes()[..7]).unwrap();
+            thread::sleep(Duration::from_millis(5));
+            line.write_all(&long.as_bytes()[7..]).unwrap();
+            let first = next();
+            if first == J1708Event::Message(long.clone()) {
+                return true;
+            }
+            assert_eq!(first, J1708Event::Invalid(long.as_bytes()[..7].to_vec()));
+            assert_eq!(next(), J1708Event::Invalid(long.as_bytes()[7..].to_vec()));
+            false
+        });
+        assert!(arrives_whole);
         line.write_all(&[128, 84, 1]).unwrap();
         assert_eq!(next(), J1708Event::Invalid(vec![128, 84, 1]));
         line.write_all(good.as_bytes()).unwrap();

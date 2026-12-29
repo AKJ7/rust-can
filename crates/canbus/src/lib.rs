@@ -143,6 +143,8 @@ mod threaded;
 pub mod toomoss;
 #[cfg(all(feature = "tosun", any(unix, windows)))]
 pub mod tosun;
+#[cfg(any(feature = "udp_multicast", feature = "panda_udp"))]
+mod udp;
 #[cfg(feature = "udp_multicast")]
 pub mod udp_multicast;
 #[cfg(all(

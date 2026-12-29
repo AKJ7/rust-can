@@ -24,7 +24,7 @@ const GROUP: &str = "239.74.163.2";
 const LONG: Duration = Duration::from_secs(20);
 
 const CONNECT: &str = r#"
-import sys, time, can, canopen
+import sys, threading, time, can, canopen
 # Wi-Fi may hold multicast messages back for longer than the usual 0.3 s.
 canopen.sdo.client.SdoClient.RESPONSE_TIMEOUT = 5
 network = canopen.Network()
@@ -134,8 +134,11 @@ fn a_python_master_controls_a_device() {
 node = network.add_node(5, eds)
 assert node.object_dictionary["Limited"].min == -10
 assert node.object_dictionary[0x1014].default == 0x85, node.object_dictionary[0x1014].default
+# wait_for_bootup() misses what comes before it is called.
+booted = threading.Event()
+node.nmt.add_heartbeat_callback(lambda state: state == 0 and booted.set())
 print("ready", flush=True)
-node.nmt.wait_for_bootup(10)
+assert booted.wait(10)
 
 # SDO
 assert node.sdo["Speed"].raw == 1500

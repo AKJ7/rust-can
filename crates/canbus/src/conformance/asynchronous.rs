@@ -196,15 +196,20 @@ pub async fn periodic(h: &impl AsyncHarness) {
     let (a, b) = (h.open(false).await, h.open(false).await);
     let a: Arc<dyn DynAsyncBus> = a.into();
     let frame = std_frame(0x101, &[1]);
-    let task = Periodic::start_async(&a, std::slice::from_ref(&frame), Duration::from_millis(20))
+    let period = Duration::from_millis(20);
+    let start = tokio::time::Instant::now();
+    let task = Periodic::start_async(&a, std::slice::from_ref(&frame), period)
         .spawn()
         .expect("can't send periodically");
     for _ in 0..5 {
         assert_eq!(recv(&b).await.frame, frame);
     }
     task.stop().expect("stop failed");
-    // One may have been on its way.
-    assert!(drain(&b).await.len() <= 1, "a stopped task still sends");
+    // Those from before may still be on their way, as many as the time allowed.
+    let sent = start.elapsed().as_millis() / period.as_millis() + 1;
+    let rest = timeout(ARRIVAL_TIMEOUT, drain(&b)).await;
+    let rest = rest.expect("a stopped task still sends").len();
+    assert!(5 + rest as u128 <= sent, "a stopped task still sends");
     assert!(
         timeout(Duration::from_millis(20), a.dyn_recv())
             .await

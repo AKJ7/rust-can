@@ -87,7 +87,7 @@ fn the_master_controls_the_state_of_one_node_or_all() {
         done,
         MasterEvent::SdoDone(request, Err(CanOpenError::Timeout))
     );
-    assert!(sim.sent(0x585).is_empty());
+    assert_eq!(sim.sent(0x585), [[0_u8; 0]; 0]);
     sim.master.command(NmtCommand::EnterPreOperational, None);
     sim.run(ms(0));
     let request = sim.master.read(id(5), 0x1000, 0, SdoMode::Normal);
@@ -228,7 +228,7 @@ fn a_changed_object_is_sent_but_not_more_often_than_allowed() {
     // The same value again is no change.
     sim.nodes[0].set(0x2000, 0, &10_u16).unwrap();
     sim.run(ms(1000));
-    assert!(sim.log.is_empty());
+    assert_eq!(sim.log, []);
     sim.nodes[0].trigger_pdo(1).unwrap();
     sim.run(ms(0));
     assert_eq!(sim.sent(0x185).len(), 1);
@@ -263,10 +263,10 @@ fn an_acyclic_synchronous_pdo_waits_for_a_change_and_a_sync() {
     sim.clear();
     sim.master.send_sync();
     sim.run(ms(1));
-    assert!(sim.sent(0x185).is_empty());
+    assert_eq!(sim.sent(0x185), [[0_u8; 0]; 0]);
     sim.nodes[0].set(0x2000, 0, &7_u16).unwrap();
     sim.run(ms(1));
-    assert!(sim.sent(0x185).is_empty());
+    assert_eq!(sim.sent(0x185), [[0_u8; 0]; 0]);
     sim.master.send_sync();
     sim.run(ms(1));
     assert_eq!(sim.sent(0x185), [[7, 0, 1]]);
@@ -343,12 +343,12 @@ fn a_received_pdo_that_is_too_short_or_late_is_an_error() {
 fn a_remote_frame_asks_for_a_pdo_if_that_is_allowed() {
     // Without bit 30.
     let mut sim = operational(&[(0x1800, 1, 0x180), (0x1800, 2, 253)]);
-    assert!(sim.sent(0x185).is_empty());
+    assert_eq!(sim.sent(0x185), [[0_u8; 0]; 0]);
     sim.inject(remote(0x185));
     assert_eq!(sim.sent(0x185).len(), 1);
     let mut sim = operational(&[(0x1800, 2, 253)]);
     sim.inject(remote(0x185));
-    assert!(sim.sent(0x185).is_empty());
+    assert_eq!(sim.sent(0x185), [[0_u8; 0]; 0]);
 }
 
 #[test]

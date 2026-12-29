@@ -15,6 +15,8 @@ version may break existing code. All crates share their version.
   (CiA 305), and EDS and DCF files (CiA 306). `Network` runs them on a bus, with a thread, and
   `Node` and `Master` are the protocol alone, also for `no_std`. Tested against the Python
   package `canopen`, and block transfer and LSS also against CANopenNode.
+- **UDP on Windows:** `udp_multicast` and `panda_udp` no longer read with a timeout there, which
+  could lose a message that arrived just as it ran out.
 
 ## 0.4.0 (2026-12-29)
 

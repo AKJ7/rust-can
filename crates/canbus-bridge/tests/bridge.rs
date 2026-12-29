@@ -1,4 +1,7 @@
 //! Drivers that run in the bridge: the simulated ones.
+//!
+//! On Windows, a bridge has to be a 32-bit program, and so do these tests.
+#![cfg(any(not(windows), target_arch = "x86"))]
 
 use std::fs;
 use std::time::Duration;

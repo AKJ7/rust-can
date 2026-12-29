@@ -358,10 +358,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_program_that_is_no_bridge() {
-        for (program, why) in [
-            ("/no/such/program", "can't start"),
-            ("/bin/true", "stopped"),
-        ] {
+        // macOS has it only here, and other systems sometimes only there.
+        let ends = ["/usr/bin/true", "/bin/true"]
+            .into_iter()
+            .find(|program| Path::new(program).exists())
+            .unwrap();
+        for (program, why) in [("/no/such/program", "can't start"), (ends, "stopped")] {
             let err = Bridge::start(Path::new(program)).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::Initialization);
             assert!(err.message().contains(why), "{err}");
