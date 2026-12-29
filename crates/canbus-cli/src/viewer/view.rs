@@ -61,6 +61,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, model: &Model, now: Instant) 
 
 fn id(frame: &Frame) -> String {
     match (frame, frame.id()) {
+        (Frame::Xl(f), _) if f.vcid() != 0 => format!("{:02X}:{:03X}", f.vcid(), f.priority()),
         (Frame::Xl(f), _) => format!("{:03X}", f.priority()),
         (_, Some(id)) if id.is_extended() => format!("{:08X}", id.as_raw()),
         (_, Some(id)) => format!("{:03X}", id.as_raw()),

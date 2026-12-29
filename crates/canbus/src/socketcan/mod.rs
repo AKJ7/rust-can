@@ -8,9 +8,14 @@
 //! | --- | --- | --- |
 //! | `local_loopback` | true | whether other programs on this computer see what this bus sends |
 //! | `ignore_rx_error_frames` | false | don't receive error frames |
+//! | `xl` | false | fail unless the interface supports CAN XL |
 //!
 //! - **CAN FD** is on if the interface has it, whether or not it was asked for. Asking
 //!   for it on an interface without it is an error.
+//! - **CAN XL** is on in the same way, from Linux 6.2 on. An adapter's interface has it after
+//!   `ip link set can0 type can bitrate 500000 xbitrate 10000000 xl on`, and a virtual one
+//!   after `ip link set vcan0 mtu 2060`. Before Linux 6.9, only frames with VCID 0 are
+//!   received, and all are sent with it.
 //! - **Bitrates** belong to the interface and are usually set by the administrator.
 //!   Giving one makes sure of it: if the interface runs at another, it is changed,
 //!   which needs `CAP_NET_ADMIN` and briefly takes the interface down for everyone.
@@ -77,6 +82,8 @@ pub struct SocketCanConfig {
     pub channel: String,
     /// Fail unless the interface supports CAN FD.
     pub fd: bool,
+    /// Fail unless the interface supports CAN XL.
+    pub xl: bool,
     /// The bitrate the interface must run at, if it matters.
     pub bitrate: Option<u32>,
     /// The data phase bitrate it must run at. Only used with a bitrate.
@@ -100,6 +107,7 @@ impl SocketCanConfig {
         Self {
             channel: channel.into(),
             fd: false,
+            xl: false,
             bitrate: None,
             data_bitrate: None,
             sample_point: None,
@@ -128,6 +136,7 @@ impl TryFrom<&BusConfig> for SocketCanConfig {
         let mut options = Options::new(config);
         let result = Self {
             fd: config.is_fd(),
+            xl: options.bool("xl")?.unwrap_or(false),
             bitrate: config.nominal_bitrate(),
             data_bitrate: config.data_bitrate(),
             sample_point,
@@ -196,6 +205,7 @@ pub struct SocketCanBus {
     /// Sends periodic frames, if the kernel has it.
     bcm: Option<BroadcastManager>,
     receive_own_messages: bool,
+    xl: bool,
 }
 
 impl SocketCanBus {
@@ -241,6 +251,15 @@ impl SocketCanBus {
                 ),
             ));
         }
+        let xl = mtu >= sys::XL_MIN_MTU && enable_xl(&socket, name);
+        if config.xl && !xl {
+            return Err(Error::new(
+                ErrorKind::Initialization,
+                format!(
+                    "{name} is not set up for CAN XL (its MTU is {mtu}), or this Linux is too old"
+                ),
+            ));
+        }
         let hardware_timestamps = socket.has_hw_timestamps();
         configure(&socket, config)
             .map_err(|e| initialization(&format!("can't set up the socket on {name}"), e))?;
@@ -256,6 +275,7 @@ impl SocketCanBus {
 
         let mut capabilities = Capabilities::HARDWARE_FILTERS;
         capabilities.set(Capabilities::FD, fd);
+        capabilities.set(Capabilities::XL, xl);
         capabilities.set(Capabilities::OWN_MESSAGES, config.local_loopback);
         capabilities.set(Capabilities::ERROR_FRAMES, config.error_frames);
         capabilities.set(Capabilities::HARDWARE_TIMESTAMPS, hardware_timestamps);
@@ -268,7 +288,11 @@ impl SocketCanBus {
             None
         };
         capabilities.set(Capabilities::PERIODIC, bcm.is_some());
-        let protocol = if fd { Protocol::Fd } else { Protocol::Classic };
+        let protocol = match (xl, fd) {
+            (true, _) => Protocol::Xl,
+            (false, true) => Protocol::Fd,
+            (false, false) => Protocol::Classic,
+        };
         let mut info = BusInfo::new("socketcan", name, protocol).with_capabilities(capabilities);
         // Informative only, so failing to read them doesn't matter.
         if let Ok(details) = interface.details() {
@@ -285,13 +309,22 @@ impl SocketCanBus {
             gone: AtomicBool::new(false),
             bcm,
             receive_own_messages: config.receive_own_messages,
+            xl,
         })
     }
 
     /// Receives a message if one is waiting. It has not been filtered.
     fn try_receive(&self) -> Result<Option<Message>> {
+        let (mut short, mut long);
+        let buffer: &mut [u8] = if self.xl {
+            long = [0; sys::XL_MTU];
+            &mut long
+        } else {
+            short = [0; sys::FD_MTU];
+            &mut short
+        };
         loop {
-            let received = match sys::receive(self.socket.as_fd()) {
+            let received = match sys::receive(self.socket.as_fd(), buffer) {
                 Ok(received) => received,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -299,7 +332,7 @@ impl SocketCanBus {
                 }
                 Err(e) => return Err(self.failed("receiving", e)),
             };
-            let frame = match wire::decode(&received.bytes, received.len) {
+            let frame = match wire::decode(&buffer[..received.len]) {
                 Some(Ok(frame)) => frame,
                 Some(Err(e)) => {
                     log::warn!("socketcan: dropped a malformed frame: {e}");
@@ -365,12 +398,12 @@ impl SocketCanBus {
     }
 
     /// The bytes of a frame that this bus can send.
-    fn encode(&self, frame: &Frame) -> Result<([u8; sys::FD_MTU], usize)> {
+    fn encode(&self, frame: &Frame) -> Result<wire::Encoded> {
         self.info.check_send(frame)?;
         wire::encode(frame).ok_or_else(|| {
             Error::new(
                 ErrorKind::Unsupported,
-                "socketcan can't send this kind of frame yet",
+                "socketcan can't send this kind of frame",
             )
         })
     }
@@ -438,6 +471,18 @@ fn initialization(what: &str, e: io::Error) -> Error {
     .with_source(e)
 }
 
+/// Whether the kernel has CAN XL for this socket now.
+fn enable_xl(socket: &CanFdSocket, name: &str) -> bool {
+    if let Err(e) = sys::enable_xl(socket.as_fd()) {
+        log::info!("socketcan: no CAN XL on {name}: {e}");
+        return false;
+    }
+    if let Err(e) = sys::pass_vcids(socket.as_fd()) {
+        log::warn!("socketcan: CAN XL frames on {name} are limited to VCID 0: {e}");
+    }
+    true
+}
+
 fn configure(socket: &CanFdSocket, config: &SocketCanConfig) -> io::Result<()> {
     socket.set_nonblocking(true)?;
     socket.set_loopback(config.local_loopback)?;
@@ -456,7 +501,20 @@ fn configure(socket: &CanFdSocket, config: &SocketCanConfig) -> io::Result<()> {
     )
 }
 
-/// The kernel's form of a filter. It passes at least the frames the filter does.
+/// The kernel's forms of a filter. They pass at least the frames the filter does.
+fn kernel_filters(filter: &Filter, xl: bool) -> impl Iterator<Item = CanFilter> {
+    // The kernel compares an XL frame's priority and VCID as one number, but takes the VCID
+    // out if a filter is for standard identifiers. A frame that passes both comes once.
+    let priority = xl && filter.extended_only().is_none();
+    let priority = priority.then(|| Filter::standard(filter.id(), filter.mask()));
+    [
+        Some(kernel_filter(filter)),
+        priority.as_ref().map(kernel_filter),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 fn kernel_filter(filter: &Filter) -> CanFilter {
     const EXTENDED: u32 = 0x8000_0000;
     const ID: u32 = 0x1FFF_FFFF;
@@ -486,11 +544,11 @@ impl Bus for SocketCanBus {
     }
 
     fn send(&self, frame: &Frame, timeout: Option<Duration>) -> Result<()> {
-        let (bytes, len) = self.encode(frame)?;
+        let bytes = self.encode(frame)?;
         // A timeout too long to represent is the same as none.
         let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
         loop {
-            let sent = self.try_send(&bytes[..len])?;
+            let sent = self.try_send(bytes.as_ref())?;
             if matches!(sent, Sent::Yes) {
                 return Ok(());
             }
@@ -531,11 +589,14 @@ impl Bus for SocketCanBus {
     }
 
     fn set_filters(&self, filters: &[Filter]) -> Result<()> {
-        let result = if filters.is_empty() || filters.len() > MAX_KERNEL_FILTERS {
+        let kernel: Vec<CanFilter> = filters
+            .iter()
+            .flat_map(|f| kernel_filters(f, self.xl))
+            .collect();
+        let result = if kernel.is_empty() || kernel.len() > MAX_KERNEL_FILTERS {
             self.socket.set_filter_accept_all()
         } else {
-            let filters: Vec<CanFilter> = filters.iter().map(kernel_filter).collect();
-            self.socket.set_filters(&filters)
+            self.socket.set_filters(&kernel)
         };
         result.map_err(|e| self.failed("setting filters", e))?;
         self.filters.set(filters, false);

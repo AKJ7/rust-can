@@ -49,7 +49,7 @@ pub mod robotell;
 pub mod seeed;
 #[cfg(feature = "slcan")]
 pub mod slcan;
-mod transport;
+pub(crate) mod transport;
 
 use std::fmt;
 use std::io::{self, Read};
@@ -157,7 +157,7 @@ impl<R> Iterator for Stream<R> {
 }
 
 /// Linux has names for many serial ports that the computer doesn't have.
-#[cfg(any(feature = "serial", feature = "slcan"))]
+#[cfg(any(feature = "elm327", feature = "serial", feature = "slcan"))]
 fn is_missing(port: &str) -> bool {
     /// `PORT_UNKNOWN`.
     const UNKNOWN: &str = "0";
@@ -168,8 +168,8 @@ fn is_missing(port: &str) -> bool {
 }
 
 /// The serial ports that are wanted, given what is known about them if they are on USB.
-#[cfg(any(feature = "serial", feature = "slcan"))]
-fn detect_ports(
+#[cfg(any(feature = "elm327", feature = "serial", feature = "slcan"))]
+pub(crate) fn detect_ports(
     interface: &str,
     wanted: impl Fn(Option<&serialport::UsbPortInfo>) -> bool,
 ) -> Result<Vec<crate::detect::Detected>> {
@@ -529,7 +529,7 @@ impl Drop for SerialBus {
 }
 
 /// Splits off a number after an `@`: `COM5@115200`.
-fn split_channel(channel: &str) -> (&str, Option<u32>) {
+pub(crate) fn split_channel(channel: &str) -> (&str, Option<u32>) {
     if let Some((address, number)) = channel.rsplit_once('@') {
         if let Ok(number) = number.parse() {
             return (address, Some(number));

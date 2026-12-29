@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use canbus_core::{
     Channel, DataFrame, Direction, Error, ErrorFrame, ErrorKind, FdFrame, Frame, Message,
-    RemoteFrame, Timestamp, TimestampSource,
+    RemoteFrame, Timestamp, TimestampSource, XlFrame,
 };
 
 use crate::text::{Decoder, Encoder, Line, LineError, hex, make_id, number, raw_id, seconds};
@@ -14,6 +14,10 @@ const ID_MASK: u32 = 0x1FFF_FFFF;
 
 const BRS: u32 = 0x1;
 const ESI: u32 = 0x2;
+
+const SEC: u32 = 0x01;
+const RRS: u32 = 0x02;
+const XLF: u32 = 0x80;
 
 pub(crate) struct Reader;
 
@@ -57,6 +61,11 @@ impl Decoder for Reader {
 /// ] {
 ///     assert_eq!(canbus_io::parse_frame(text)?.id().unwrap().as_raw(), 0x123);
 /// }
+/// // CAN XL: VCID and priority, flags (80, plus 1 for SEC and 2 for RRS), SDT, AF, data
+/// let Frame::Xl(xl) = canbus_io::parse_frame("45123#81:06:12345678#DEAD")? else {
+///     panic!("not CAN XL");
+/// };
+/// assert_eq!((xl.vcid(), xl.priority(), xl.sec()), (0x45, 0x123, true));
 /// # Ok::<(), canbus_core::Error>(())
 /// ```
 ///
@@ -82,6 +91,9 @@ pub fn parse_frame(text: &str) -> canbus_core::Result<Frame> {
 
 fn frame(text: &str) -> Result<Frame, LineError> {
     let (id_text, data) = text.split_once('#').ok_or("its frame has no `#`")?;
+    if let Some((header, data)) = data.split_once('#').filter(|(h, _)| h.contains(':')) {
+        return xl_frame(id_text, header, data);
+    }
     let raw = number(id_text, 16).ok_or("its identifier is malformed")?;
     let extended = id_text.len() > 3;
     if extended && raw & ERROR != 0 {
@@ -112,6 +124,26 @@ fn frame(text: &str) -> Result<Frame, LineError> {
         return Ok(RemoteFrame::new(id, dlc.ok_or("its DLC is malformed")?)?.into());
     }
     Ok(DataFrame::new(id, &parse_data(data)?)?.into())
+}
+
+/// `<VCID><priority>#<flags>:<SDT>:<AF>#<data>`, where the digits are always all there.
+fn xl_frame(id: &str, header: &str, data: &str) -> Result<Frame, LineError> {
+    let field = |text: &str, digits: usize| number(text, 16).filter(|_| text.len() == digits);
+    let mut fields = header.splitn(3, ':');
+    let mut next = |digits| fields.next().and_then(|text| field(text, digits));
+    let (Some(id), Some(flags), Some(sdt), Some(af)) = (field(id, 5), next(2), next(2), next(8))
+    else {
+        return Err("its CAN XL header is malformed".into());
+    };
+    #[allow(clippy::cast_possible_truncation)] // the digits limit them
+    let (vcid, priority, sdt) = ((id >> 12) as u8, (id & 0xFFF) as u16, sdt as u8);
+    Ok(XlFrame::new(priority, &parse_data(data)?)?
+        .with_vcid(vcid)
+        .with_sdt(sdt)
+        .with_af(af)
+        .with_sec(flags & SEC != 0)
+        .with_rrs(flags & RRS != 0)
+        .into())
 }
 
 fn parse_data(text: &str) -> Result<Vec<u8>, LineError> {
@@ -149,7 +181,13 @@ impl Encoder for Writer {
                 let (class, data) = e.to_linux();
                 format!("{:08X}#{}", ERROR | class, hex(&data, ""))
             }
-            _ => return Err("candump logs can't hold CAN XL frames"),
+            Frame::Xl(f) => {
+                let flags = XLF | if f.sec() { SEC } else { 0 } | if f.rrs() { RRS } else { 0 };
+                let (vcid, priority, sdt, af) = (f.vcid(), f.priority(), f.sdt(), f.af());
+                let data = hex(f.data(), "");
+                format!("{vcid:02X}{priority:03X}#{flags:02X}:{sdt:02X}:{af:08X}#{data}")
+            }
+            _ => return Err("candump logs can't hold this kind of frame"),
         };
         let channel = match &msg.channel {
             // As python-can names those without a channel.

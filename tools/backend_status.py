@@ -24,6 +24,24 @@ BACKENDS = {
     "pcan": ("Windows, Linux, macOS", "a simulated PCAN-Basic"),
     "kvaser": ("Windows, Linux", "a simulated CANlib"),
     "vector": ("Windows", "a simulated XL Driver Library"),
+    "tosun": ("Windows, Linux", "a simulated libTSCAN"),
+    "zlg": ("Windows", "a simulated zlgcan"),
+    "toomoss": ("Windows, Linux, macOS", "a simulated USB2XXX library"),
+    "ixxat": ("Windows", "a simulated VCI"),
+    "etas": ("Windows", "a simulated BOA"),
+    "nixnet": ("Windows, Linux", "a simulated NI-XNET"),
+    "nican": ("Windows, 32-bit", "a simulated NI-CAN"),
+    "neovi": ("Windows, Linux, macOS", "a simulated icsneo40"),
+    "systec": ("Windows", "a simulated USB-CAN library"),
+    "iscan": ("Windows", "a simulated isCAN library"),
+    "neousys": ("Windows, Linux", "a simulated WDT_DIO"),
+    "usb2can": ("Windows, 32-bit", "a simulated CANAL library"),
+    "j2534": ("Windows", "a simulated J2534 driver"),
+    "rp1210": ("Windows", "a simulated RP1210 driver"),
+    "plin": ("Windows", "a simulated PLIN-API"),
+    "kvaser_lin": ("Windows, Linux", "a simulated LINlib"),
+    "vector_lin": ("Windows", "a simulated XL Driver Library"),
+    "tosun_lin": ("Windows, Linux", "a simulated libTSCAN"),
     "slcan": ("Every system", "a simulated adapter"),
     "serial": ("Every system", "a simulated adapter"),
     "robotell": ("Every system", "a simulated adapter"),
@@ -37,9 +55,15 @@ BACKENDS = {
     "udp_multicast": ("Every system", "itself, but not on macOS"),
     "canexplorer_remote": ("Every system", "a simulated server"),
     "panda_udp": ("Every system", "a simulated panda, receiving only"),
+    "elm327": ("Every system", "a simulated adapter"),
+    "elm327_vpw": ("Every system", "a simulated adapter"),
+    "elm327_kline": ("Every system", "a simulated adapter"),
+    "kline_raw": ("Windows, Linux, macOS", "simulated control units"),
+    "j1708": ("Every system", "a simulated bus"),
 }
-# These can't run the conformance suite, which sends. Their own tests have to do.
-RECEIVE_ONLY = {"panda_udp"}
+# These can't run the whole conformance suite: one doesn't send, some aren't CAN, and an ELM327
+# misses what others send while it sends. Their own tests have to do.
+OWN_TESTS = {"panda_udp", "elm327", "elm327_vpw", "elm327_kline", "kline_raw", "j1708"}
 START, END = "<!-- backend status: start -->\n", "<!-- backend status: end -->"
 
 
@@ -50,7 +74,7 @@ def passed(log: pathlib.Path) -> bool:
     text = log.read_text(encoding="utf-8", errors="replace")
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)
     results = re.findall(r"^test result: (\w+)", text, re.MULTILINE)
-    suite = r"\S+" if log.name.split(".")[0] in RECEIVE_ONLY else r"(\S+::)?conformance::\S+"
+    suite = r"\S+" if log.name.split(".")[0] in OWN_TESTS else r"(\S+::)?(lin_)?conformance::\S+"
     ran = re.search(rf"^test {suite} \.\.\. ok$", text, re.MULTILINE)
     return bool(ran) and bool(results) and all(r == "ok" for r in results)
 

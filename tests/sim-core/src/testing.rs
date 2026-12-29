@@ -18,10 +18,11 @@ pub fn library(name: &str) -> PathBuf {
         return beside;
     }
     // In newer ones, each build has a directory: `build/PACKAGE/HASH/out`. Of several, the
-    // newest is from the current source.
-    let builds = test.ancestors().nth(3).unwrap();
-    fs::read_dir(builds)
-        .unwrap()
+    // newest is from the current source. The package may be another than the test's.
+    let packages = test.ancestors().nth(4).unwrap();
+    let builds = packages.join(name.replace('_', "-"));
+    fs::read_dir(&builds)
+        .unwrap_or_else(|e| panic!("no {file} beside the test, and {}: {e}", builds.display()))
         .map(|build| build.unwrap().path().join("out").join(&file))
         .filter_map(|path| Some((fs::metadata(&path).ok()?.modified().ok()?, path)))
         .max()

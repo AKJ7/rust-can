@@ -1,7 +1,8 @@
 name: Release
 
-# Builds the `can` program for every system. For a version's tag, the archives are attached
-# to its GitHub release, which is a draft if there was none.
+# Builds the `can` program and the Python package for every system. For a version's tag, they
+# are attached to its GitHub release, which is a draft if there was none. Nothing is uploaded
+# to PyPI.
 on:
   push:
     tags: ["v*"]
@@ -43,6 +44,12 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
         if: endsWith(matrix.target, '-musl')
       - run: cargo +stable build --locked --release -p rust-can-cli --target "$TARGET"
+      # For 32-bit J2534 and RP1210 drivers, which `can` finds next to itself.
+      - name: Build the bridge
+        if: runner.os == 'Windows'
+        run: |
+          rustup target add --toolchain stable i686-pc-windows-msvc
+          cargo +stable build --locked --release -p rust-can-bridge32 --target i686-pc-windows-msvc
       - name: Pack
         run: |
           name="can-$TARGET"
@@ -51,6 +58,7 @@ jobs:
           cp crates/canbus-cli/README.md "$name/can.md"
           if [ "$RUNNER_OS" = Windows ]; then
             cp "target/$TARGET/release/can.exe" "$name"
+            cp target/i686-pc-windows-msvc/release/rust-can-bridge32.exe "$name"
             7z a "$name.zip" "$name"
           else
             cp "target/$TARGET/release/can" "$name"
@@ -62,9 +70,38 @@ jobs:
           path: can-*.*
           if-no-files-found: error
 
+  wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        # On an old Ubuntu, for the same reason.
+        os: [ubuntu-22.04, ubuntu-22.04-arm, windows-latest, macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build the bridge
+        if: runner.os == 'Windows'
+        run: |
+          rustup target add i686-pc-windows-msvc
+          cargo build --locked --release -p rust-can-bridge32 --target i686-pc-windows-msvc
+          cp target/i686-pc-windows-msvc/release/rust-can-bridge32.exe python/rust_can
+      - run: pip install maturin && cd python && maturin build --locked --release --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.os }}
+          path: python/dist/*.whl
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, wheels]
     runs-on: ubuntu-latest
     permissions:
       contents: write

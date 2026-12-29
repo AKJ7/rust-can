@@ -13,15 +13,19 @@ const HIGHLIGHT: Duration = Duration::from_millis(1000);
 /// What gets a row of its own, in the order of the table.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) enum Name {
-    Id { extended: bool, id: u32 },
-    Xl(u16),
+    Id {
+        extended: bool,
+        id: u32,
+    },
+    /// Priority and VCID.
+    Xl(u16, u8),
     Error,
 }
 
 impl Name {
     fn of(frame: &Frame) -> Self {
         match (frame, frame.id()) {
-            (Frame::Xl(f), _) => Self::Xl(f.priority()),
+            (Frame::Xl(f), _) => Self::Xl(f.priority(), f.vcid()),
             (_, Some(id)) => Self::Id {
                 extended: id.is_extended(),
                 id: id.as_raw(),

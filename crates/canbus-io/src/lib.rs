@@ -28,26 +28,34 @@
 //! | [`Blf`](Format::Blf) | `.blf` | Vector's binary format; see [`blf`] for its other objects |
 //! | [`Trc`](Format::Trc) | `.trc` | PEAK's format: reads 1.0, 1.1, 1.3, 2.0 and 2.1, writes 2.1 |
 //! | [`Csv`](Format::Csv) | `.csv` | python-can's columns |
+//! | [`Mf4`](Format::Mf4) | `.mf4` | ASAM MDF 4: only the frames in it, no decoded signals |
+//! | [`Sqlite`](Format::Sqlite) | `.db` | python-can's `SQLite` table |
 //! | [`Printer`](Format::Printer) | `.txt` | python-can's human-readable lines; writing only |
 //!
 //! Any of them can be compressed, with `.gz` after the extension (feature `gz`, on by
-//! default), except that BLF is compressed already and only read this way. BLF is the
-//! feature `blf`, also on by default.
+//! default), except that BLF and MF4 are compressed already and only read this way, and
+//! `SQLite` files not at all. BLF is the feature `blf`, also on by default. MF4 is the
+//! feature `mf4` and `SQLite`, which is compiled in, the feature `sqlite`.
 //!
 //! # What the formats keep
 //!
-//! - **Timestamps** are written in microseconds. BLF and `CSV` keep all digits. A file that
+//! - **Timestamps** are written in microseconds. BLF, MF4 and `CSV` keep all digits. In MF4
+//!   files times never decrease: a message that is earlier than the one before gets its time. A file that
 //!   doesn't say when it starts gives times since its start. ASC files have the local
 //!   time of the computer that wrote them, and it is read as local time here.
 //! - **Channels:** ASC, BLF and TRC number channels from 1, and [`Channel::Index`] counts from
 //!   0, so channel 1 of a file is `Index(0)`. A named channel is written as the number it
-//!   ends in, plus one: `can0` is 1. [`WriteOptions::channel`] chooses other numbers. CSV
-//!   has no channels.
-//! - **CAN FD:** CSV has no column for it. Frames of up to 8 bytes become classic ones, and
+//!   ends in, plus one: `can0` is 1. [`WriteOptions::channel`] chooses other numbers. MF4
+//!   files have the numbers as they are, which is what python-can does. CSV and `SQLite` have
+//!   no channels.
+//! - **CAN FD:** CSV and `SQLite` have no column for it. Frames of up to 8 bytes become classic ones, and
 //!   longer ones lose their flags.
 //! - **Error frames:** candump logs keep the details, ASC and CSV only that there was one, as BLF does here,
 //!   and TRC files here have none.
-//! - **CAN XL** frames can only be printed.
+//!   MF4 files have the kind of bus error, and `SQLite` files keep nothing but that there was one.
+//! - **CAN XL:** only candump logs hold these frames. They can also be printed.
+//! - **LIN:** only BLF files, with [`LogWriter::write_lin`] and
+//!   [`blf::Object::lin_message`]. [`read`] passes over LIN messages.
 //!
 //! # Listening
 //!
@@ -68,10 +76,14 @@ mod asc;
 pub mod blf;
 mod candump;
 mod csv;
+#[cfg(feature = "mf4")]
+mod mf4;
 mod pacer;
 mod printer;
 mod reader;
 mod rotating;
+#[cfg(feature = "sqlite")]
+mod sqlite;
 mod text;
 mod trc;
 mod writer;
@@ -101,6 +113,10 @@ pub enum Format {
     Trc,
     /// python-can's comma-separated values.
     Csv,
+    /// The frames in ASAM MDF 4 files.
+    Mf4,
+    /// python-can's `SQLite` database, with the table `messages`.
+    Sqlite,
     /// python-can's human-readable lines. Can't be read.
     Printer,
 }
@@ -129,13 +145,15 @@ impl Format {
             "log" => Self::Candump,
             "trc" => Self::Trc,
             "csv" => Self::Csv,
+            "mf4" => Self::Mf4,
+            "db" => Self::Sqlite,
             "txt" => Self::Printer,
             _ => {
                 return Err(Error::new(
                     ErrorKind::InvalidInput,
                     format!(
-                        "{}: the extension must be asc, blf, log, trc, csv or txt, or one of them \
-                         and gz",
+                        "{}: the extension must be asc, blf, log, trc, csv, mf4, db or txt, or \
+                         one of them and gz",
                         path.display()
                     ),
                 ));
@@ -143,6 +161,11 @@ impl Format {
         };
         Ok((format, compressed))
     }
+}
+
+fn is_gz(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("gz"))
 }
 
 /// Opens a log file to read its messages. The extension says the format.

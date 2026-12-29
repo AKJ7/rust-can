@@ -198,8 +198,8 @@ impl Head {
         bytes.extend((frames.len() as u32).to_ne_bytes());
         // The data in the frames is aligned to 8 bytes.
         pad(&mut bytes, 8);
-        for (frame, size) in frames.iter().filter_map(wire::encode) {
-            bytes.extend(&frame[..size]);
+        for frame in frames.iter().filter_map(wire::encode) {
+            bytes.extend(frame.as_ref());
         }
         bytes
     }

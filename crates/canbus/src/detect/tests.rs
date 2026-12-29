@@ -48,8 +48,15 @@ fn every_outcome() {
     });
     crate::register("detect-8", |_| Err(Error::new(ErrorKind::Closed, ""))).unwrap();
     let names = [
-        "detect-1", "detect-2", "detect-3", "detect-4", "detect-5", "detect-6", "detect-7",
-        "detect-8", "ixxat",
+        "detect-1",
+        "detect-2",
+        "detect-3",
+        "detect-4",
+        "detect-5",
+        "detect-6",
+        "detect-7",
+        "detect-8",
+        "detect-none",
     ];
     let start = Instant::now();
     let outcomes = run(&names, 300);
@@ -66,7 +73,7 @@ fn every_outcome() {
     assert_eq!(outcomes[5], Outcome::Failed("it panicked: oh no".into()));
     assert_eq!(outcomes[6], Outcome::TimedOut);
     assert_eq!(outcomes[7], Outcome::Unsupported);
-    assert!(matches!(&outcomes[8], Outcome::Unavailable(why) if why.contains("no backend")));
+    assert!(matches!(&outcomes[8], Outcome::Unavailable(why) if why.contains("unknown interface")));
 
     for outcome in outcomes {
         let json = Json::Object(outcome_to_json(&outcome));
@@ -101,7 +108,7 @@ fn some_only_work_alone() {
 #[test]
 fn only_registered_backends_get_a_detector() {
     let nothing = |_: &DetectOptions| Ok(Vec::new());
-    for name in ["no-such-backend", "virtual", "ixxat"] {
+    for name in ["no-such-backend", "virtual", "elm327"] {
         let error = register_detector(name, nothing).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
     }

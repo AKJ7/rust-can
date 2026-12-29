@@ -1,6 +1,6 @@
 [package]
 name = "rust-can-io"
-description = "Reads and writes CAN log files (BLF, ASC, candump, TRC, CSV) for the rust-can crate"
+description = "Reads and writes CAN log files (BLF, MF4, ASC, candump, TRC, CSV, SQLite) for the rust-can crate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,6 +18,10 @@ name = "canbus_io"
 default = ["blf", "gz"]
 # Vector's BLF files
 blf = ["dep:flate2"]
+# ASAM MDF 4 files, the part for bus logging
+mf4 = ["dep:flate2"]
+# python-can's SQLite files; compiles SQLite, which needs a C compiler
+sqlite = ["dep:rusqlite"]
 # Reading and writing files ending in .gz
 gz = ["dep:flate2"]
 
@@ -27,6 +31,7 @@ base64.workspace = true
 chrono.workspace = true
 flate2 = { workspace = true, optional = true }
 log.workspace = true
+rusqlite = { workspace = true, optional = true }
 
 [dev-dependencies]
 flate2.workspace = true

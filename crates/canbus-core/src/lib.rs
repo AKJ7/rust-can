@@ -16,6 +16,8 @@
 //! - [`Bus`] sends and receives on one adapter channel; [`Filter`] selects what it
 //!   receives. [`AsyncBus`] is its async counterpart.
 //! - [`Listener`] consumes messages, for example to log them.
+//! - [`lin`] has the same for LIN: [`LinFrame`](lin::LinFrame) and
+//!   [`LinBus`](lin::LinBus).
 //! - [`BitTiming`] and [`BitTimingFd`] describe bus timing, ported from python-can.
 
 #![no_std]
@@ -33,6 +35,7 @@ pub mod error_frame;
 pub mod filter;
 pub mod frame;
 pub mod id;
+pub mod lin;
 mod linux_error;
 pub mod listener;
 pub mod message;

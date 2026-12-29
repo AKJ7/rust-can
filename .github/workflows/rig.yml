@@ -1,0 +1,61 @@
+# The hardware rig: real adapters on one terminated bus, on a computer that is registered as
+# a runner with the label `can-rig`.
+#
+# Two variables of the repository say what is there. Without the first, nothing runs.
+#
+#   CANBUS_TEST_RIG           the buses, such as
+#                             `socketcan:can0@500k socketcan:can1@500k pcan:PCAN_USBBUS1@500k`
+#   CANBUS_TEST_RIG_BACKENDS  those with at least two channels, for the conformance suite,
+#                             such as `socketcan`
+#
+# It never runs for pull requests, as those could then run anything on that computer.
+name: Rig
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# There is only one bus.
+concurrency: can-rig
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rig:
+    if: vars.CANBUS_TEST_RIG != ''
+    runs-on: [self-hosted, can-rig]
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash # with pipefail, also on Windows
+    env:
+      CANBUS_TEST_RIG: ${{ vars.CANBUS_TEST_RIG }}
+      BACKENDS: ${{ vars.CANBUS_TEST_RIG_BACKENDS }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: Every adapter to every other
+        run: cargo +stable test --locked -p rust-can --all-features --test rig every_adapter
+      - name: Conformance of each backend
+        if: "!cancelled()"
+        run: |
+          mkdir -p status
+          failed=
+          for backend in $BACKENDS; do
+            CANBUS_TEST_RIG_BACKEND="$backend" cargo +stable test --locked -p rust-can \
+              --all-features --test rig conformance:: \
+              | tee "status/$backend.real.log" || failed="$failed $backend"
+          done
+          python3 tools/backend_status.py status >> "$GITHUB_STEP_SUMMARY"
+          [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: status-rig
+          path: status
+          if-no-files-found: ignore

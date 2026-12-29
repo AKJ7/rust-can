@@ -7,7 +7,7 @@ use std::net::TcpStream;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::{Error, ErrorKind, Message, Result};
+use crate::{Error, ErrorKind, Frame, Message, Result};
 
 /// Received messages kept. When full, the oldest is dropped.
 const RX_QUEUE_SIZE: usize = 65_536;
@@ -20,31 +20,35 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What the receiving thread shares with the bus.
 #[derive(Debug)]
-pub(crate) struct Queue {
+pub(crate) struct Queue<F = Frame> {
     /// The backend, for what is logged.
     interface: &'static str,
-    state: Mutex<QueueState>,
+    state: Mutex<QueueState<F>>,
     ready: Condvar,
 }
 
-#[derive(Debug, Default)]
-struct QueueState {
-    messages: VecDeque<Result<Message>>,
+#[derive(Debug)]
+struct QueueState<F> {
+    messages: VecDeque<Result<Message<F>>>,
     /// Why no more will arrive.
     closed: Option<String>,
     overflowed: bool,
 }
 
-impl Queue {
+impl<F> Queue<F> {
     pub(crate) fn new(interface: &'static str) -> Self {
         Self {
             interface,
-            state: Mutex::default(),
+            state: Mutex::new(QueueState {
+                messages: VecDeque::new(),
+                closed: None,
+                overflowed: false,
+            }),
             ready: Condvar::new(),
         }
     }
 
-    pub(crate) fn push(&self, msg: Message) {
+    pub(crate) fn push(&self, msg: Message<F>) {
         self.put(Ok(msg));
     }
 
@@ -53,7 +57,7 @@ impl Queue {
         self.put(Err(error));
     }
 
-    fn put(&self, msg: Result<Message>) {
+    fn put(&self, msg: Result<Message<F>>) {
         let mut state = lock(&self.state);
         if state.messages.len() >= RX_QUEUE_SIZE {
             state.messages.pop_front();
@@ -83,7 +87,7 @@ impl Queue {
     }
 
     /// Messages received before the connection closed are still returned.
-    pub(crate) fn pop(&self, timeout: Option<Duration>) -> Result<Option<Message>> {
+    pub(crate) fn pop(&self, timeout: Option<Duration>) -> Result<Option<Message<F>>> {
         // A timeout too long to represent is the same as none.
         let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
         let mut state = lock(&self.state);

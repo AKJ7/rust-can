@@ -442,8 +442,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "fallible-iterator"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
+
+[[package]]
+name = "fallible-streaming-iterator"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "fastrand"
@@ -565,6 +577,15 @@ dependencies = [
  "allocator-api2",
  "equivalent",
  "foldhash",
+]
+
+[[package]]
+name = "hashlink"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7382cf6263419f2d8df38c55d7da83da5c18aef87fc7a7fc1fb1e344edfe14c1"
+dependencies = [
+ "hashbrown",
 ]
 
 [[package]]
@@ -714,6 +735,17 @@ checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
 dependencies = [
  "cfg-if",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "libsqlite3-sys"
+version = "0.35.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "133c182a6a2c87864fe97778797e46c7e999672690dc9fa3ee8e241aa4a9c13f"
+dependencies = [
+ "cc",
+ "pkg-config",
+ "vcpkg",
 ]
 
 [[package]]
@@ -974,6 +1006,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
+name = "pkg-config"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
 name = "ppv-lite86"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1126,8 +1164,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusqlite"
+version = "0.37.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "165ca6e57b20e1351573e3729b958bc62f0e48025386970b6e4d29e7a7e71f3f"
+dependencies = [
+ "bitflags 2.13.2",
+ "fallible-iterator",
+ "fallible-streaming-iterator",
+ "hashlink",
+ "libsqlite3-sys",
+ "smallvec",
+]
+
+[[package]]
 name = "rust-can"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "futures-util",
  "libc",
@@ -1148,8 +1200,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-can-bridge32"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "sim-core",
+ "sim-j2534",
+ "sim-rp1210",
+]
+
+[[package]]
 name = "rust-can-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1165,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "rust-can-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bitflags 2.13.2",
  "embedded-can",
@@ -1174,13 +1236,14 @@ dependencies = [
 
 [[package]]
 name = "rust-can-io"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64",
  "chrono",
  "flate2",
  "log",
  "proptest",
+ "rusqlite",
  "rust-can",
  "rust-can-core",
 ]
@@ -1208,7 +1271,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1427,7 +1490,7 @@ dependencies = [
 
 [[package]]
 name = "sim-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rust-can-core",
  "windows-sys 0.61.2",
@@ -1435,7 +1498,7 @@ dependencies = [
 
 [[package]]
 name = "sim-demo"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1444,8 +1507,98 @@ dependencies = [
 ]
 
 [[package]]
+name = "sim-etas"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-iscan"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-ixxat"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-ixxat2"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-j2534"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
 name = "sim-kvaser"
-version = "0.3.0"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-kvaser-lin"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-neousys"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-neovi"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-nican"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-nixnet"
+version = "0.4.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1454,7 +1607,61 @@ dependencies = [
 
 [[package]]
 name = "sim-pcan"
-version = "0.3.0"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-plin"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-rp1210"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-systec"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-toomoss"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-tosun"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-usb2can"
+version = "0.4.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1463,7 +1670,25 @@ dependencies = [
 
 [[package]]
 name = "sim-vector"
-version = "0.3.0"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-vector-lin"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "rust-can-core",
+ "sim-core",
+]
+
+[[package]]
+name = "sim-zlg"
+version = "0.4.0"
 dependencies = [
  "rust-can",
  "rust-can-core",
@@ -1620,7 +1845,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1694,6 +1919,24 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tungstenite",
+]
+
+[[package]]
+name = "trace-core"
+version = "0.4.0"
+dependencies = [
+ "libloading",
+ "serde_json",
+]
+
+[[package]]
+name = "trace-pcan"
+version = "0.4.0"
+dependencies = [
+ "rust-can",
+ "sim-core",
+ "sim-pcan",
+ "trace-core",
 ]
 
 [[package]]
@@ -1781,6 +2024,12 @@ name = "utf8parse"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
+
+[[package]]
+name = "vcpkg"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "version_check"

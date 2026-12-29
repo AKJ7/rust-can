@@ -3,6 +3,68 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor
 version may break existing code. All crates share their version.
 
+## 0.4.0 (2026-12-29)
+
+LIN, CAN XL, pass-thru devices, the adapters of twelve more vendors, vehicle buses from
+before CAN, and a Python package. As before, nothing has been tested on a real adapter or
+with a vendor's driver; the README says what each backend was tested against. Code for 0.3.0
+should work unchanged.
+
+- **Pass-thru devices:** two backends for vehicle diagnostic adapters, through the driver
+  that comes with them. Windows only.
+  - `j2534`: SAE J2534-1 (04.04).
+  - `rp1210`: TMC RP1210.
+  - The new crate `rust-can-bridge32` runs 32-bit drivers for 64-bit programs. Its protocol
+    for J2534 is that of CANExplorer's bridge.
+- **CAN XL on SocketCAN:** used when the interface has it, from Linux 6.2, or asked for with
+  the option `xl`. `XlFrame` has the RRS bit. candump's log files hold CAN XL frames, and
+  `can send` and `can viewer` know them.
+- **ELM327 adapters and buses from before CAN:** five backends in `canbus::legacy`, tested
+  only against simulated adapters and control units. Each bus that isn't CAN has a trait of
+  its own, and `AsCan` presents it as a CAN bus as CANExplorer does. Adapters can be on a
+  serial port, Wi-Fi or, on Linux, classic Bluetooth.
+  - `elm327`: CAN through ELM327 and OBDLink adapters.
+  - `elm327_vpw`: J1850 VPW through the same.
+  - `elm327_kline`: K-Line (ISO 9141-2, ISO 14230) through the same.
+  - `kline_raw`: K-Line through a plain cable: ISO 14230 and VW's KW1281.
+  - `j1708`: J1708, through an RS-485 adapter.
+- **More vendors' adapters:** twelve backends, tested only against simulated libraries.
+  - `tosun`: TOSUN, through libTSCAN, with CAN FD.
+  - `zlg`: ZLG, through zlgcan, with CAN FD. Windows only.
+  - `toomoss`: Toomoss, through the USB2XXX library, with CAN FD.
+  - `ixxat`: HMS's Ixxat, through the VCI, with CAN FD. The adapter can send periodically by
+    itself. Windows only.
+  - `etas`: ETAS, through BOA, with CAN FD. Windows only.
+  - `nixnet`, `nican`: National Instruments, through NI-XNET, with CAN FD, and the older
+    NI-CAN, which is for 32-bit Windows programs.
+  - `neovi`: Intrepid, through icsneo40 or libicsneo, with CAN FD.
+  - `systec`: SYS TEC's USB-CANmodul. Windows only.
+  - `iscan`: Thorsis's isCAN. Windows only.
+  - `neousys`: the CAN ports of Neousys's computers.
+  - `usb2can`: 8devices' USB2CAN, for 32-bit Windows programs.
+- **MF4 files** (`mf4` feature of `rust-can-io`): reads and writes the bus logging part of
+  ASAM MDF 4, compressed or not. A file that wasn't finished can still be read.
+- **SQLite files** (`sqlite` feature): python-can's databases.
+- **LIN:** `canbus::lin` has the `LinBus` trait, with headers, responses, checksums and
+  errors as they are, and `Schedule`, which sends from a thread. `LinAsCan` shows LIN as CAN
+  frames, as Linux's `sllin` driver does, and `canbus::open` uses it.
+  - `plin`: PEAK, through PLIN-API. Windows only.
+  - `kvaser_lin`: Kvaser, through LINlib.
+  - `vector_lin`: Vector, through the XL Driver Library. Windows only.
+  - `tosun_lin`: TOSUN, through libTSCAN. Slaves only listen.
+  - `Sllin` is for the `sllin` driver itself.
+- **LIN in BLF files:** `blf::Object::lin_message` and `LogWriter::write_lin`.
+- **Python:** the package `rust-can-python`, in `python/`, gives python-can programs every
+  backend as `rust_<name>`, and faster readers and writers of log files.
+- `LogReader::open_as` and `LogWriter::create_as` take the format instead of going by the
+  extension, and `LogReader::start` tells when the recording started.
+- `can` has the new backends.
+- Functions in `vendor_library!` can have a `cfg`.
+- Fixed: TRC files with a message more than 213 days after the start couldn't be read.
+
+Requires Rust 1.85, and a C compiler for the `tls` and `sqlite` features and `rust-can-cli`.
+The Python package needs Python 3.10 and python-can 4.6.
+
 ## 0.3.0 (2026-12-28)
 
 Many more adapters, log files and a command-line program. As before, nothing has been tested

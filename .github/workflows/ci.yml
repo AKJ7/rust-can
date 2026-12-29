@@ -59,14 +59,25 @@ jobs:
         run: |
           mkdir status
           cargo +stable test --locked -p rust-can --test conformance | tee status/virtual.real.log
-          for backend in pcan kvaser vector; do
+          for backend in pcan kvaser vector tosun zlg toomoss etas nixnet nican neovi systec \
+            iscan neousys usb2can; do
             cargo +stable test --locked -p "sim-$backend" | tee "status/$backend.simulated.log"
+          done
+          cargo +stable test --locked -p sim-ixxat -p sim-ixxat2 | tee status/ixxat.simulated.log
+          for test in j2534=j2534 rp1210=rp1210 plin=plin kvaser_lin=kvaser-lin \
+            vector_lin=vector-lin tosun_lin=tosun; do
+            cargo +stable test --locked -p "sim-${test#*=}" \
+              | tee "status/${test%%=*}.simulated.log"
           done
           for backend in slcan serial robotell seeedstudio usbcan_analyzer gvret; do
             cargo +stable test --locked -p rust-can --test serial "$backend::" \
               | tee "status/$backend.simulated.log"
           done
-          for test in gs_usb=usb::gs cantact=usb::gs canalystii=usb::canalyst panda=usb::panda \
+          for test in elm327=elm327 elm327_vpw=j1850 elm327_kline=kline j1708=j1708; do
+            cargo +stable test --locked -p rust-can --test legacy "${test#*=}::" \
+              | tee "status/${test%%=*}.simulated.log"
+          done
+          for test in kline_raw=legacy::kline gs_usb=usb::gs cantact=usb::gs canalystii=usb::canalyst panda=usb::panda \
             panda_udp=panda_udp; do
             cargo +stable test --locked -p rust-can --lib "${test#*=}::" \
               | tee "status/${test%%=*}.simulated.log"
@@ -87,9 +98,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: pip install python-can==4.6.1 msgpack
+      - run: pip install python-can==4.6.1 asammdf==8.8.27 msgpack
       - run: tools/check_logs.py check
       - run: CANBUS_TEST_PYTHON=$(command -v python) cargo test --locked -p rust-can --test udp_multicast python_can
+
+  # The Python package, also with python-can's own tests.
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: python
+    env:
+      PYO3_PYTHON: python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets
+      - run: |
+          pip install maturin pytest parameterized msgpack asammdf==8.8.27 python-can==4.6.1
+          maturin build --locked --out dist
+          pip install dist/*.whl
+      - name: Get python-can's tests
+        if: runner.os == 'Linux'
+        run: |
+          git clone -q --depth 1 --branch v4.6.1 https://github.com/hardbyte/python-can.git \
+            "$RUNNER_TEMP/python-can"
+          echo "PYTHON_CAN_SOURCE=$RUNNER_TEMP/python-can" >> "$GITHUB_ENV"
+      # The installed package, not the directory here.
+      - run: pytest --import-mode=importlib tests
 
   # SocketCAN on the kernel's virtual CAN interfaces, and the real socketcand.
   vcan:

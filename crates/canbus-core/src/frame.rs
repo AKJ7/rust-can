@@ -76,6 +76,8 @@ pub enum FrameError {
     InvalidDlc(u8),
     /// A CAN XL priority is above 0x7FF.
     InvalidPriority(u16),
+    /// A LIN identifier is above 0x3F.
+    InvalidLinId(u8),
 }
 
 impl fmt::Display for FrameError {
@@ -98,6 +100,7 @@ impl fmt::Display for FrameError {
             }
             Self::InvalidDlc(dlc) => write!(f, "remote frame DLC {dlc} is above 8"),
             Self::InvalidPriority(p) => write!(f, "CAN XL priority {p:#X} is above 0x7FF"),
+            Self::InvalidLinId(id) => write!(f, "LIN identifier {id:#X} is above 0x3F"),
         }
     }
 }
@@ -342,12 +345,13 @@ pub struct XlFrame {
     vcid: u8,
     af: u32,
     sec: bool,
+    rrs: bool,
     data: Box<[u8]>,
 }
 
 impl XlFrame {
     /// An XL frame with the given priority and 1 to 2048 data bytes. SDT, VCID and
-    /// the acceptance field are 0, and SEC is off.
+    /// the acceptance field are 0, and SEC and RRS are off.
     ///
     /// # Errors
     ///
@@ -364,6 +368,7 @@ impl XlFrame {
             vcid: 0,
             af: 0,
             sec: false,
+            rrs: false,
             data: data.into(),
         })
     }
@@ -396,6 +401,13 @@ impl XlFrame {
         self
     }
 
+    /// With the remote request substitution (RRS) bit set or cleared.
+    #[must_use]
+    pub fn with_rrs(mut self, rrs: bool) -> Self {
+        self.rrs = rrs;
+        self
+    }
+
     /// The priority, which arbitrates like an 11-bit identifier.
     pub const fn priority(&self) -> u16 {
         self.priority
@@ -419,6 +431,11 @@ impl XlFrame {
     /// Whether the SEC flag is set.
     pub const fn sec(&self) -> bool {
         self.sec
+    }
+
+    /// Whether the RRS bit is set.
+    pub const fn rrs(&self) -> bool {
+        self.rrs
     }
 
     /// The data bytes.
@@ -445,6 +462,7 @@ impl fmt::Debug for XlFrame {
             .field("vcid", &self.vcid)
             .field("af", &format_args!("{:08X}", self.af))
             .field("sec", &self.sec)
+            .field("rrs", &self.rrs)
             .field("len", &self.data.len())
             .finish()
     }

@@ -14,7 +14,7 @@ pub(crate) struct Args {
     /// The file to write, replacing one that exists
     output: PathBuf,
 
-    /// How much to compress BLF and .gz files, from 0 (not) to 9 (slowly)
+    /// How much to compress BLF, MF4 and .gz files, from 0 (not) to 9 (slowly)
     #[arg(long, alias = "compression_level", value_name = "LEVEL", value_parser = clap::value_parser!(u32).range(0..=9))]
     compression_level: Option<u32>,
 }

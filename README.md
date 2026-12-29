@@ -1,4 +1,4 @@
-# rust-can
+![rust-can: one API over every CAN adapter](assets/banner.svg)
 
 Controller Area Network for Rust: one API over every CAN adapter, in the spirit of
 [python-can](https://python-can.readthedocs.io). The project is at an early stage: see the
@@ -6,7 +6,7 @@ Controller Area Network for Rust: one API over every CAN adapter, in the spirit 
 
 ```toml
 [dependencies]
-rust-can = { git = "https://github.com/AKJ7/rust-can", tag = "v0.3.0" }
+rust-can = { git = "https://github.com/AKJ7/rust-can", tag = "v0.4.0" }
 ```
 
 ```rust
@@ -23,8 +23,10 @@ In code, the crate is called `canbus`.
 
 - **`rust-can`** opens buses by name, from code, a string, or python-can's configuration
   files. With the `tokio` feature, every bus is also async.
-- **`rust-can-io`** reads and writes log files: BLF, ASC, candump, TRC and CSV.
+- **`rust-can-io`** reads and writes log files: BLF, MF4, ASC, candump, TRC, CSV and
+  python-can's SQLite databases.
 - **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
+- **`rust-can-bridge32`** runs 32-bit J2534 and RP1210 drivers for 64-bit programs.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
 
 ## Recording and sending
@@ -71,6 +73,53 @@ for channel in detect(&DetectOptions::default()).channels() {
 
 The report also says why a backend found nothing, such as a missing driver.
 
+## LIN
+
+Many adapters have LIN channels. `canbus::lin` has them as they are: headers, responses,
+checksums and schedules.
+
+```rust
+let bus: Arc<dyn LinBus> = lin::open(&BusConfig::new("plin", "1@master"))?.into();
+let slot = Duration::from_millis(20);
+let schedule = Schedule::new()
+    .publish(LinFrame::new(LinId::new(0x10)?, &[1, 2])?, slot)
+    .header(LinId::new(0x11)?, None, slot);
+let task = schedule.run(&bus)?;
+while let Some(msg) = bus.recv(None)? {
+    println!("{:?}", msg.frame);
+}
+```
+
+`canbus::open` opens the same channels as a CAN bus, with LIN shown as CAN frames as Linux's
+`sllin` driver does. BLF files can hold LIN messages too.
+
+## ELM327, K-Line, J1850 and J1708
+
+`canbus::legacy` has CAN through ELM327 and OBDLink adapters, and vehicle buses from before
+CAN. Each of those has a trait with messages as they are:
+
+```rust
+let config = RawKLineConfig::new("/dev/ttyUSB0"); // a plain cable
+let link = config.open()?;
+let request = KLineFrame::physical(0x10, 0xF1, &[0x1A, 0x90])?;
+if let Some(answer) = link.request(&request, Duration::from_secs(1))? {
+    println!("{:02X?}", answer.data());
+}
+```
+
+`canbus::open` presents them as a CAN bus, with the header as the identifier, as CANExplorer
+does.
+
+## CAN XL
+
+SocketCAN sends and receives CAN XL frames on interfaces that have it, with Linux 6.2 or
+newer. The virtual bus has them too, and candump's log files.
+
+## Python
+
+[python/](python) is a plugin for python-can: its programs can then use the backends here,
+such as `interface="rust_pcan"`, and read and write log files faster.
+
 ## Speed
 
 Reading a BLF file of 1000 MB with 88 million messages takes 4.2 s, which is 21 million
@@ -93,6 +142,24 @@ are on by default.
 | `pcan` | Windows, Linux, macOS | simulated | a simulated PCAN-Basic |
 | `kvaser` | Windows, Linux | simulated | a simulated CANlib |
 | `vector` | Windows | simulated | a simulated XL Driver Library |
+| `tosun` | Windows, Linux | simulated | a simulated libTSCAN |
+| `zlg` | Windows | simulated | a simulated zlgcan |
+| `toomoss` | Windows, Linux, macOS | simulated | a simulated USB2XXX library |
+| `ixxat` | Windows | simulated | a simulated VCI |
+| `etas` | Windows | simulated | a simulated BOA |
+| `nixnet` | Windows, Linux | simulated | a simulated NI-XNET |
+| `nican` | Windows, 32-bit | simulated | a simulated NI-CAN |
+| `neovi` | Windows, Linux, macOS | simulated | a simulated icsneo40 |
+| `systec` | Windows | simulated | a simulated USB-CAN library |
+| `iscan` | Windows | simulated | a simulated isCAN library |
+| `neousys` | Windows, Linux | simulated | a simulated WDT_DIO |
+| `usb2can` | Windows, 32-bit | simulated | a simulated CANAL library |
+| `j2534` | Windows | simulated | a simulated J2534 driver |
+| `rp1210` | Windows | simulated | a simulated RP1210 driver |
+| `plin` | Windows | simulated | a simulated PLIN-API |
+| `kvaser_lin` | Windows, Linux | simulated | a simulated LINlib |
+| `vector_lin` | Windows | simulated | a simulated XL Driver Library |
+| `tosun_lin` | Windows, Linux | simulated | a simulated libTSCAN |
 | `slcan` | Every system | simulated | a simulated adapter |
 | `serial` | Every system | simulated | a simulated adapter |
 | `robotell` | Every system | simulated | a simulated adapter |
@@ -106,6 +173,11 @@ are on by default.
 | `udp_multicast` | Every system | stable | itself, but not on macOS |
 | `canexplorer_remote` | Every system | simulated | a simulated server |
 | `panda_udp` | Every system | simulated | a simulated panda, receiving only |
+| `elm327` | Every system | simulated | a simulated adapter |
+| `elm327_vpw` | Every system | simulated | a simulated adapter |
+| `elm327_kline` | Every system | simulated | a simulated adapter |
+| `kline_raw` | Windows, Linux, macOS | simulated | simulated control units |
+| `j1708` | Every system | simulated | a simulated bus |
 <!-- backend status: end -->
 
 - **stable:** passes the conformance suite on the real thing.
@@ -113,9 +185,10 @@ are on by default.
 - **experimental:** neither.
 
 Another crate can add a backend with `canbus::register`. The `ffi` feature helps with
-those that need a vendor's library, as `pcan`, `kvaser` and `vector` do: it is loaded when
-a bus opens, so nothing has to be installed to build. To use one of those three, install
-the vendor's driver. [tests/sim-demo](tests/sim-demo) is a complete example of a backend,
+those that need a vendor's library, as `pcan`, `kvaser`, `ixxat` and many others do: it
+is loaded when a bus opens, so nothing has to be installed to build. To use one of those,
+install the vendor's driver. Most J2534 and RP1210 drivers are 32-bit, and run in
+[rust-can-bridge32](crates/canbus-bridge) for 64-bit programs. [tests/sim-demo](tests/sim-demo) is a complete example of a backend,
 with a simulated library to test against.
 
 ## Testing
@@ -124,7 +197,8 @@ with a simulated library to test against.
 cargo test --workspace --all-features
 tools/test-vcan.sh        # SocketCAN and socketcand; Linux with the vcan module
 tools/check-features.sh   # every feature builds alone
-tools/check_logs.py check # log files, against python-can (pip install python-can)
+tools/check_logs.py check # log files, against python-can (pip install python-can asammdf)
+cd python && maturin develop && pytest    # the Python package; see its README
 ```
 
 Some tests need another program, and are skipped without it. `CANBUS_TEST_PYTHON` names a
@@ -137,6 +211,10 @@ others:
 ```sh
 CANBUS_TEST_RIG="socketcan:can0@500k socketcan:can1@500k" cargo test --test rig
 ```
+
+The workflow `rig.yml` does that every night on a computer with adapters, once there is one.
+With PEAK adapters, [tests/trace-pcan](tests/trace-pcan/src/lib.rs) records what their library
+says, to find out where the simulated one behaves differently.
 
 CI generates the table above from its results. To update it, put the logs of the `test`
 and `vcan` jobs in a directory and run `tools/backend_status.py DIRECTORY --write README.md`.

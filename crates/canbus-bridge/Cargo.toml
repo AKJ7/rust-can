@@ -1,0 +1,25 @@
+[package]
+name = "rust-can-bridge32"
+description = "Runs 32-bit J2534 and RP1210 drivers for 64-bit programs that use the rust-can crate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["can", "can-bus", "j2534", "rp1210", "automotive"]
+categories = ["hardware-support"]
+readme = "README.md"
+
+[dependencies]
+canbus = { workspace = true, features = ["j2534", "rp1210"] }
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["conformance"] }
+sim-core = { path = "../../tests/sim-core" }
+# So that cargo builds these libraries first.
+sim-j2534 = { path = "../../tests/sim-j2534" }
+sim-rp1210 = { path = "../../tests/sim-rp1210" }
+
+[lints]
+workspace = true

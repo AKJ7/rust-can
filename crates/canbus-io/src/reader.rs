@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
-use canbus_core::{Error, ErrorKind, Message, Result};
+use canbus_core::{Error, ErrorKind, Message, Result, Timestamp, TimestampSource};
 
 use crate::Format;
 use crate::text::{Decoder, LineError};
@@ -32,6 +32,10 @@ enum Source {
     Text(Lines),
     #[cfg(feature = "blf")]
     Blf(Box<crate::blf::Reader>),
+    #[cfg(feature = "mf4")]
+    Mf4(Box<crate::mf4::Reader>),
+    #[cfg(feature = "sqlite")]
+    Sqlite(Box<crate::sqlite::Reader>),
 }
 
 struct Lines {
@@ -59,8 +63,34 @@ impl LogReader {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let (format, compressed) = Format::from_path(path)?;
+        Self::open_file(path, format, compressed)
+    }
+
+    /// Opens a file of this format, whatever its extension. It is compressed if that is
+    /// `gz`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](crate::read).
+    pub fn open_as(path: impl AsRef<Path>, format: Format) -> Result<Self> {
+        let path = path.as_ref();
+        Self::open_file(path, format, crate::is_gz(path))
+    }
+
+    fn open_file(path: &Path, format: Format, compressed: bool) -> Result<Self> {
+        crate::writer::check_format(format)?;
         let name = path.display().to_string();
         let file = File::open(path).map_err(|e| failed(&name, "can't open it", e))?;
+        #[cfg(feature = "mf4")]
+        if format == Format::Mf4 && !compressed && file.metadata().is_ok_and(|m| m.is_file()) {
+            let reader = crate::mf4::Reader::new(Box::new(BufReader::new(file)), name.clone())?;
+            return Ok(Self::with_source(Source::Mf4(Box::new(reader)), name));
+        }
+        #[cfg(feature = "sqlite")]
+        if format == Format::Sqlite && !compressed {
+            let reader = crate::sqlite::Reader::open(path, &name)?;
+            return Ok(Self::with_source(Source::Sqlite(Box::new(reader)), name));
+        }
         let input: Box<dyn Read + Send> = if compressed {
             decompress(file)?
         } else {
@@ -70,18 +100,19 @@ impl LogReader {
     }
 
     /// Reads messages from anything that has bytes. The start of a BLF file is read at
-    /// once.
+    /// once, and all of an MF4 file.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Unsupported`] for a format that can't be read,
-    /// [`ErrorKind::InvalidInput`] if BLF was asked for but is not there, and
+    /// [`ErrorKind::Unsupported`] for a format that can't be read, or `SQLite`, which needs
+    /// a file, [`ErrorKind::InvalidInput`] if BLF or MF4 was asked for but is not there, and
     /// [`ErrorKind::Operation`] if reading fails.
     pub fn new(format: Format, input: impl Read + Send + 'static) -> Result<Self> {
         Self::with_name(format, input, "the log".to_owned())
     }
 
     fn with_name(format: Format, input: impl Read + Send + 'static, name: String) -> Result<Self> {
+        crate::writer::check_format(format)?;
         let decoder: Box<dyn Decoder> = match format {
             Format::Asc => Box::<asc::Reader>::default(),
             Format::Candump => Box::new(candump::Reader),
@@ -92,8 +123,19 @@ impl LogReader {
                 let reader = crate::blf::Reader::with_name(input, name.clone())?;
                 return Ok(Self::with_source(Source::Blf(Box::new(reader)), name));
             }
-            #[cfg(not(feature = "blf"))]
-            Format::Blf => return Err(crate::writer::no_blf()),
+            #[cfg(feature = "mf4")]
+            Format::Mf4 => {
+                let (mut input, mut bytes) = (input, Vec::new());
+                input
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| failed(&name, "reading failed", e))?;
+                let input = Box::new(io::Cursor::new(bytes));
+                let reader = crate::mf4::Reader::new(input, name.clone())?;
+                return Ok(Self::with_source(Source::Mf4(Box::new(reader)), name));
+            }
+            // Those without their feature were refused already.
+            #[allow(unreachable_patterns)]
+            Format::Blf | Format::Mf4 | Format::Sqlite => return Err(crate::writer::needs_file()),
             Format::Printer => {
                 return Err(Error::new(
                     ErrorKind::Unsupported,
@@ -120,13 +162,39 @@ impl LogReader {
         }
     }
 
+    /// When the recording started, if what was read of the file so far tells. Messages'
+    /// times are later than this by what the file has as their time.
+    ///
+    /// Always `None` for the formats whose times count from no start, which are candump, CSV
+    /// and `SQLite`.
+    pub fn start(&self) -> Option<Timestamp> {
+        match &self.source {
+            Source::Text(lines) => Some(lines.decoder.start())
+                .filter(|start| *start != 0)
+                .map(|start| Timestamp::from_nanos(start, TimestampSource::Unknown)),
+            #[cfg(feature = "blf")]
+            Source::Blf(reader) => reader.header().start,
+            #[cfg(feature = "mf4")]
+            Source::Mf4(reader) => Some(reader.start())
+                .filter(|start| *start != 0)
+                .map(|start| Timestamp::from_nanos(start, TimestampSource::Unknown)),
+            #[cfg(feature = "sqlite")]
+            Source::Sqlite(_) => None,
+        }
+    }
+
     /// How many lines were skipped so far because they are malformed. In a BLF file, how
-    /// many messages, and other places where it is damaged.
+    /// many messages, and other places where it is damaged; the same in MF4 files. In an
+    /// `SQLite` file, how many rows.
     pub fn skipped_lines(&self) -> u64 {
         match &self.source {
             Source::Text(_) => self.skipped,
             #[cfg(feature = "blf")]
             Source::Blf(reader) => self.skipped + reader.damaged(),
+            #[cfg(feature = "mf4")]
+            Source::Mf4(reader) => reader.damaged(),
+            #[cfg(feature = "sqlite")]
+            Source::Sqlite(_) => self.skipped,
         }
     }
 
@@ -170,6 +238,10 @@ impl LogReader {
                 }
                 Ok(None)
             }
+            #[cfg(feature = "mf4")]
+            Source::Mf4(reader) => reader.next_message(),
+            #[cfg(feature = "sqlite")]
+            Source::Sqlite(reader) => reader.next_message(&self.name, &mut self.skipped),
         }
     }
 }

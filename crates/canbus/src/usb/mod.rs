@@ -35,6 +35,9 @@ pub mod panda;
 #[cfg(test)]
 mod sim;
 
+#[cfg(feature = "usb2can")]
+pub(crate) use device::serial_numbers;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;

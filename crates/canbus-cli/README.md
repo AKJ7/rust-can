@@ -26,7 +26,7 @@ can completions bash > /etc/bash_completion.d/can
   other programs. Vendors' libraries are loaded in processes of their own, so one that
   crashes does no harm.
 - **Log files** have the format that their extension says: `.blf`, `.asc`, `.log`
-  (candump), `.trc`, `.csv` or `.txt`. The text formats can be compressed with `.gz`.
+  (candump), `.trc`, `.csv`, `.mf4`, `.db` (SQLite) or `.txt`. The text formats can be compressed with `.gz`.
 - **`can logger`** starts a new file by size (`--file-size`) or time (`--file-time`).
 - **`can player`** can go faster (`--speed 10`), repeat (`--loop`), and shorten long pauses
   (`--skip 5`).
@@ -39,5 +39,6 @@ The exit code is 0 if all went well, 1 for an error, and 2 for wrong arguments.
 
 `cargo install --git https://github.com/AKJ7/rust-can rust-can-cli`, or one of the binaries
 that are built for each release. Of the two for Linux, `musl` runs everywhere, but can't
-load vendors' libraries, which `pcan` and `kvaser` need. `gnu` can, and needs the glibc of a
-system that isn't older than the one it was built on.
+load vendors' libraries, which `pcan`, `kvaser` and others need. `gnu` can, and needs the glibc of a
+system that isn't older than the one it was built on. Keep `rust-can-bridge32.exe` next to
+`can.exe` on Windows: it runs 32-bit J2534 and RP1210 drivers.

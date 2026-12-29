@@ -156,6 +156,12 @@ fn sending() {
     can(&format!("can send 123##1AABB -i {fd}")).unwrap();
     let got = bus.recv(Some(Duration::ZERO)).unwrap().unwrap().frame;
     assert_eq!(got, parsed(&["123##1AABB"])[0]);
+
+    let xl = canbus::BusConfig::virtual_("cli-send-xl").with_extra("protocol", "xl");
+    let bus = canbus::open(xl).unwrap();
+    can("can send 45123#80:00:12345678#AABB -i virtual -c cli-send-xl -o protocol=xl").unwrap();
+    let got = bus.recv(Some(Duration::ZERO)).unwrap().unwrap().frame;
+    assert_eq!(got, parsed(&["45123#80:00:12345678#AABB"])[0]);
 }
 
 #[test]

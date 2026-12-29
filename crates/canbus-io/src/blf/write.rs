@@ -2,6 +2,7 @@
 
 use std::io::Write as _;
 
+use canbus_core::lin::LinMessage;
 use canbus_core::{Direction, Frame, Message, Timestamp, TimestampSource};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
@@ -79,21 +80,38 @@ impl Writer {
             Frame::Error(_) => (CAN_ERROR_EXT, 32),
             _ => return Err("BLF files here can't hold this kind of frame"),
         };
-        let time = self.relative_time(msg.timestamp);
+        self.object(out, kind, msg.timestamp, &body[..size]);
+        Ok(())
+    }
+
+    /// The same for a LIN message.
+    pub(crate) fn lin_message(
+        &mut self,
+        out: &mut Vec<u8>,
+        msg: &LinMessage,
+    ) -> Result<(), &'static str> {
+        let channel = self.options.number(msg.channel.as_ref());
+        let channel = u16::try_from(channel).unwrap_or(u16::MAX);
+        let (kind, body) = super::lin::encode(msg, channel)?;
+        self.object(out, kind, msg.timestamp, &body);
+        Ok(())
+    }
+
+    fn object(&mut self, out: &mut Vec<u8>, kind: u32, time: Timestamp, body: &[u8]) {
+        let time = self.relative_time(time);
         self.pending.extend(OBJECT_SIGNATURE);
         self.put_u16(OBJECT_HEADER_SIZE);
         self.put_u16(1); // the header's version
-        self.put_u32(OBJECT_HEADER_SIZE + size);
+        self.put_u32(OBJECT_HEADER_SIZE + body.len());
         self.pending.extend(kind.to_le_bytes());
         self.pending.extend(TIME_NANOS.to_le_bytes());
         self.pending.extend([0; 4]);
         self.pending.extend(time.to_le_bytes());
-        self.pending.extend(&body[..size]);
+        self.pending.extend(body);
         self.header.objects = self.header.objects.saturating_add(1);
         while self.pending.len() >= CONTAINER {
             self.container(out);
         }
-        Ok(())
     }
 
     /// Nanoseconds since the start, which the first message sets.

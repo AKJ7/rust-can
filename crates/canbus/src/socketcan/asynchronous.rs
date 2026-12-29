@@ -58,11 +58,11 @@ impl AsyncBus for AsyncSocketCanBus {
 
     async fn send(&self, frame: &Frame) -> Result<()> {
         let bus = self.bus();
-        let (bytes, len) = bus.encode(frame)?;
+        let bytes = bus.encode(frame)?;
         loop {
             let ready = self.fd.ready(Interest::WRITABLE | Interest::ERROR).await;
             let mut ready = ready.map_err(|e| bus.failed("sending", e))?;
-            match bus.try_send(&bytes[..len])? {
+            match bus.try_send(bytes.as_ref())? {
                 Sent::Yes => return Ok(()),
                 Sent::SocketFull => ready.clear_ready(),
                 Sent::QueueFull => tokio::time::sleep(QUEUE_FULL_PAUSE).await,
