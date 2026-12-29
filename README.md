@@ -1,4 +1,4 @@
-# rust-can
+![rust-can: one API over every CAN adapter](assets/banner.svg)
 
 Controller Area Network for Rust: one API over every CAN adapter, in the spirit of
 [python-can](https://python-can.readthedocs.io). The project is at an early stage: see the
