@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Checks that rust-can-io and python-can read each other's log files.
 
-    check_logs.py check                 needs python-can, asammdf and cargo
+    check_logs.py check                 needs python-can, asammdf, scapy and cargo
     check_logs.py generate DIRECTORY    write the files crates/canbus-io/tests/data has
 
 `check` lets python-can write a file in each format, converts it with rust-can-io to
 candump's format, which holds everything, and compares what python-can reads there with
-what it wrote. Then the other way around.
+what it wrote. Then the other way around. For pcap and pcapng, scapy takes its place, and
+asammdf reads LIN frames in MF4 files.
 """
 
 import argparse
 import json
 import pathlib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -121,6 +123,9 @@ def read(path: pathlib.Path) -> list[can.Message]:
         # It keeps the numbers of the file here, which count from 1, but not in ASC files.
         for msg in result:
             msg.channel -= 1
+            # It has the types FE and BI the other way around than PEAK's description.
+            if msg.error_state_indicator:
+                msg.bitrate_switch = not msg.bitrate_switch
     return result
 
 
@@ -133,6 +138,93 @@ def compare(what: str, got: list[tuple], wanted: list[tuple]) -> bool:
         if g != w:
             print(f"  got    {g}\n  wanted {w}")
     return False
+
+
+def check_captures(convert: pathlib.Path, directory: pathlib.Path) -> bool:
+    """pcap and pcapng files against scapy."""
+    from scapy.layers.can import CAN, CANFD
+    from scapy.utils import PcapNgWriter, PcapWriter, rdpcap
+
+    def packet(msg: can.Message) -> CAN:
+        flags = msg.is_extended_id * 4 + msg.is_remote_frame * 2 + msg.is_error_frame
+        if msg.is_fd:
+            fd = 4 + msg.error_state_indicator * 2 + msg.bitrate_switch
+            result = CANFD(flags=flags, identifier=msg.arbitration_id, fd_flags=fd, data=bytes(msg.data))
+        else:
+            data = bytes(msg.dlc) if msg.is_remote_frame else bytes(msg.data)
+            result = CAN(flags=flags, identifier=msg.arbitration_id, length=msg.dlc, data=data)
+        result.time = msg.timestamp
+        return result
+
+    def fields(packet: CAN) -> tuple:
+        # Without the padding, which scapy leaves in the data.
+        data = bytes(packet.data)[: packet.length]
+        fd = getattr(packet, "fd_flags", None)
+        time = round((float(packet.time) - START) * 1e6)
+        return (time, int(packet.flags), packet.identifier, int(fd) if fd else 0, data)
+
+    ok = True
+    source = [msg for msg in messages() if not msg.is_error_frame]
+    log = directory / "capture.log"
+    with can.CanutilsLogWriter(log) as writer:
+        for msg in source:
+            writer(msg)
+    wanted = [fields(packet(msg)) for msg in source]
+    for extension, writer in (("pcap", PcapWriter), ("pcapng", PcapNgWriter)):
+        ours = directory / f"capture.{extension}"
+        subprocess.run([convert, log, ours], check=True, stdout=sys.stderr)
+        got = [fields(p) for p in rdpcap(str(ours))]
+        ok &= compare(f"{extension} from rust-can-io, in scapy", got, wanted)
+
+        theirs = directory / f"scapy.{extension}"
+        writer = writer(str(theirs))
+        for msg in source:
+            writer.write(packet(msg))
+        writer.close()
+        back = directory / f"scapy-{extension}.log"
+        subprocess.run([convert, theirs, back], check=True, stdout=sys.stderr)
+        got = [fields(packet(msg)) for msg in read(back)]
+        ok &= compare(f"{extension} from scapy", got, wanted)
+    return ok
+
+
+def check_lin(convert: pathlib.Path, directory: pathlib.Path) -> bool:
+    """LIN frames in MF4 files against asammdf."""
+    from asammdf import MDF
+
+    # The link type for LIN: version, length and checksum type, PID, checksum, errors, data.
+    frames = [(0x10, bytes([1, 2])), (0x2D, bytes(range(8))), (0x01, b"\xff")]
+    source = directory / "lin.pcap"
+    file = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 0xFFFF, 212)
+    for i, (frame_id, data) in enumerate(frames):
+        bit = [frame_id >> n & 1 for n in range(6)]
+        parity = (bit[0] ^ bit[1] ^ bit[2] ^ bit[4]) | (1 ^ bit[1] ^ bit[3] ^ bit[4] ^ bit[5]) << 1
+        pid = frame_id | parity << 6
+        total = pid
+        for byte in data:
+            total += byte
+            total -= 255 * (total > 255)
+        size = 8 if len(data) > 4 else 4
+        head = bytes([1, 0, 0, 0, len(data) << 4 | 2, pid, 255 - total, 0])
+        packet = head + data.ljust(size, b"\0")
+        file += struct.pack("<IIII", 1_700_000_000 + i, 0, len(packet), len(packet)) + packet
+    source.write_bytes(file)
+    ours = directory / "lin.mf4"
+    subprocess.run([convert, source, ours], check=True, stdout=sys.stderr)
+    with MDF(ours) as file:
+        group = next(
+            i
+            for i, group in enumerate(file.groups)
+            if any(channel.name == "LIN_Frame" for channel in group.channels)
+        )
+        get = lambda name: file.get(f"LIN_Frame.{name}", group=group)  # noqa: E731
+        ids, sizes, data = get("ID"), get("ReceivedDataByteCount"), get("DataBytes")
+        got = [
+            (round(time), int(i), bytes(row)[: int(size)])
+            for time, i, size, row in zip(ids.timestamps, ids.samples, sizes.samples, data.samples)
+        ]
+    wanted = [(i, frame_id, data) for i, (frame_id, data) in enumerate(frames)]
+    return compare("LIN in mf4 from rust-can-io, in asammdf", got, wanted)
 
 
 def check() -> bool:
@@ -186,6 +278,8 @@ def check() -> bool:
             same = ours.read_bytes() == again.read_bytes()
             print("ok     " if same else "FAILED ", f"{extension} unchanged when rewritten")
             ok &= same
+        ok &= check_captures(convert, directory)
+        ok &= check_lin(convert, directory)
     return ok
 
 

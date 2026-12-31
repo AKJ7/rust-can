@@ -51,7 +51,11 @@ impl Decoder for Reader {
             }
         };
         let time = Timestamp::from_nanos(time, TimestampSource::Unknown);
-        Ok(Some(Message::new(frame, time)))
+        Ok(Some(Message::new(frame, time).into()))
+    }
+
+    fn can_jump(&self) -> bool {
+        true
     }
 }
 

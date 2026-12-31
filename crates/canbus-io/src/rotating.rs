@@ -116,7 +116,7 @@ impl RotatingWriter {
             self.left_out += writer.left_out();
             writer.finish()?;
         }
-        let (target, count) = self.free_name();
+        let (target, count) = free_name(&self.path, self.count);
         std::fs::rename(&self.path, &target).map_err(|e| {
             let name = self.path.display().to_string();
             failed(
@@ -129,29 +129,6 @@ impl RotatingWriter {
         self.first = None;
         self.writer = Some(LogWriter::create(&self.path, self.options.clone())?);
         Ok(())
-    }
-
-    /// A name that no file has, and its number.
-    fn free_name(&self) -> (PathBuf, u32) {
-        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
-        // The part from the format's extension on, which .gz can follow.
-        let compressed = Format::from_path(&self.path).is_ok_and(|(_, compressed)| compressed);
-        let (stem, extension) = if compressed {
-            let inner = &name[..name.len() - 3];
-            name.split_at(inner.rfind('.').unwrap_or(inner.len()))
-        } else {
-            name.split_at(name.rfind('.').unwrap_or(name.len()))
-        };
-        let time = Local::now().format("%Y-%m-%dT%H%M%S");
-        let mut number = self.count;
-        loop {
-            let name = format!("{stem}_{time}_#{number:03}{extension}");
-            let path = self.path.with_file_name(name);
-            if !path.exists() {
-                return (path, number);
-            }
-            number += 1;
-        }
     }
 
     /// Completes the last file, which keeps its name.
@@ -171,6 +148,29 @@ impl RotatingWriter {
             }
             None => Ok(()),
         }
+    }
+}
+
+/// A name like this one with the time and a number, which no file has, and the number.
+pub(crate) fn free_name(path: &Path, first: u32) -> (PathBuf, u32) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    // The part from the format's extension on, which .gz can follow.
+    let compressed = Format::from_path(path).is_ok_and(|(_, compressed)| compressed);
+    let (stem, extension) = if compressed {
+        let inner = &name[..name.len() - 3];
+        name.split_at(inner.rfind('.').unwrap_or(inner.len()))
+    } else {
+        name.split_at(name.rfind('.').unwrap_or(name.len()))
+    };
+    let time = Local::now().format("%Y-%m-%dT%H%M%S");
+    let mut number = first;
+    loop {
+        let name = format!("{stem}_{time}_#{number:03}{extension}");
+        let path = path.with_file_name(name);
+        if !path.exists() {
+            return (path, number);
+        }
+        number += 1;
     }
 }
 

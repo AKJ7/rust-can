@@ -1,6 +1,8 @@
 //! MF4, the measurement files of ASAM MDF 4: only the part for bus logging, which holds
 //! frames and not decoded signals.
 //!
+//! The names of LIN channels are those that both asammdf and mdflib read.
+//!
 //! A file consists of blocks that link to each other by their position. The header leads to
 //! data groups, those to channel groups, which describe one type of record each, and to the
 //! data, which is records one after another.
@@ -45,21 +47,50 @@ const BYTES: u8 = 10;
 const DEFLATE: u8 = 0;
 const TRANSPOSED: u8 = 1;
 
+/// How many types of records there are.
+const KINDS: usize = 9;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Data,
     Error,
     Remote,
+    LinFrame,
+    LinNoResponse,
+    LinChecksumError,
+    LinSyncError,
+    LinReceiveError,
+    LinWakeUp,
 }
 
 impl Kind {
-    const ALL: [Self; 3] = [Self::Data, Self::Error, Self::Remote];
+    const ALL: [Self; KINDS] = [
+        Self::Data,
+        Self::Error,
+        Self::Remote,
+        Self::LinFrame,
+        Self::LinNoResponse,
+        Self::LinChecksumError,
+        Self::LinSyncError,
+        Self::LinReceiveError,
+        Self::LinWakeUp,
+    ];
+
+    fn is_lin(self) -> bool {
+        !matches!(self, Self::Data | Self::Error | Self::Remote)
+    }
 
     fn name(self) -> &'static str {
         match self {
             Self::Data => "CAN_DataFrame",
             Self::Error => "CAN_ErrorFrame",
             Self::Remote => "CAN_RemoteFrame",
+            Self::LinFrame => "LIN_Frame",
+            Self::LinNoResponse => "LIN_TransmissionError",
+            Self::LinChecksumError => "LIN_ChecksumError",
+            Self::LinSyncError => "LIN_SyncError",
+            Self::LinReceiveError => "LIN_ReceiveError",
+            Self::LinWakeUp => "LIN_WakeUp",
         }
     }
 }

@@ -1,0 +1,16 @@
+The tables in this folder are made by tools/gen_j1939_tables.py from files of other projects.
+Only the numbers, the names, and whether a message is a fast packet were taken.
+
+nmea2000.in
+  From docs/canboat.json 10.2.0 of CANboat, https://github.com/canboat/canboat
+  (C) 2009-2026, Kees Verruijt, Harlingen, The Netherlands.
+  Licensed under the Apache License, Version 2.0.
+
+rvc.in
+  From etc/rvc/rvc-spec.yml of rvc-monitor-py, https://github.com/linuxkidd/rvc-monitor-py
+  at commit cf9d37fb3ef7d1d602e0673d9e8875c70ae30269
+  Copyright Wandertech LLC
+  Licensed under the Apache License, Version 2.0.
+  Later versions of that file have another license, and nothing was taken from them.
+
+The license: http://www.apache.org/licenses/LICENSE-2.0

@@ -1,5 +1,6 @@
 //! Signal databases for [`rust-can`](https://docs.rs/rust-can): what the bits of each
-//! message mean, from DBC, ARXML, KCD, SYM and DBF files.
+//! message mean, from DBC, ARXML, KCD, SYM and DBF files, and LDF
+//! files for LIN.
 //!
 //! ```no_run
 //! use canbus_core::{Frame, FrameBatch};
@@ -24,6 +25,8 @@
 //! - **[`LoadOptions`]** is for files with mistakes, or in another encoding.
 //! - **[`Contents`]** is what a file says as plain data, to edit it. [`Database::to_dbc`]
 //!   writes it as a DBC file.
+//! - **[`Ldf`]** is all that a LIN description file says, to use, change and write it. With the
+//!   feature `lin`, a master can run its schedules.
 //! - **`Restbus`**, with the feature `restbus`, sends the messages of nodes that aren't there.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
@@ -38,6 +41,7 @@ mod error;
 mod format;
 mod kcd;
 mod layout;
+mod ldf;
 mod message;
 mod number;
 #[cfg(feature = "restbus")]
@@ -53,6 +57,11 @@ pub use database::{BusDef, Contents, Database, Node, Samples, SignalRef};
 pub use dbc::DbcText;
 pub use error::{DbError, Problem, Result};
 pub use format::{Format, LoadOptions};
+pub use ldf::{
+    Encoding, EncodingValue, EventTriggeredFrame, Initial, Ldf, LdfCommand, LdfConfiguration,
+    LdfFrame, LdfMaster, LdfSchedule, LdfSignal, LdfValue, NodeAttributes, PhysicalRange,
+    Representation, SignalGroup, SporadicFrame,
+};
 pub use message::{
     Contained, Container, Decoded, DecodedSignal, EncodeOptions, MessageDef, MessageRef,
 };

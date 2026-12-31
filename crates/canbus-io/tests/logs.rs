@@ -406,8 +406,8 @@ fn every_version_of_trc() {
         [
             fd(id, &[1, 2], false, false),
             fd(id, &[0; 12], true, false),
-            fd(id, &[1], true, true),
             fd(id, &[1], false, true),
+            fd(id, &[1], true, true),
         ]
     );
 }
@@ -420,7 +420,7 @@ fn trc_that_can_not_be_read() {
         assert!(reader.next().is_none(), "an error ends reading");
         error.kind()
     };
-    assert_eq!(error(";$FILEVERSION=3.0\n"), ErrorKind::Unsupported);
+    assert_eq!(error(";$FILEVERSION=9.0\n"), ErrorKind::Unsupported);
     let no_columns = ";$FILEVERSION=2.1\n 1 1.0 DT 1 0100 Rx - 0\n";
     assert_eq!(error(no_columns), ErrorKind::InvalidInput);
 }
@@ -464,7 +464,10 @@ fn malformed_lines_are_skipped() {
 #[test]
 fn what_formats_can_not_hold() {
     let xl = at(START, XlFrame::new(1, &[1, 2]).unwrap().into());
-    for &format in FORMATS.iter().filter(|f| **f != Format::Candump) {
+    for &format in FORMATS
+        .iter()
+        .filter(|f| !matches!(f, Format::Candump | Format::Blf))
+    {
         let mut writer = LogWriter::new(format, io::sink(), WriteOptions::new()).unwrap();
         assert_eq!(
             writer.write(&xl).unwrap_err().kind(),

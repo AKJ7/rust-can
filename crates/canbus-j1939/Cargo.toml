@@ -1,6 +1,6 @@
 [package]
 name = "rust-can-j1939"
-description = "SAE J1939 for the rust-can crate: parameter groups, transport protocol and address claiming"
+description = "SAE J1939 for the rust-can crate: parameter groups, transport protocols, address claiming, fault codes and ISOBUS"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -22,7 +22,17 @@ default = ["std"]
 # J1939, which runs a node on a bus with a thread
 std = ["canbus-core/std"]
 # J1939Decoder, for traffic between others
-decode = []
+decode = ["diagnostics"]
+# Fault codes: DM1 and DM2
+diagnostics = []
+# The names of NMEA 2000, and which of its messages are fast packets
+nmea2000 = []
+# The names of RV-C
+rvc = []
+# ISO 11783: an implement on a virtual terminal and a task controller
+isobus = []
+# The messages on J1708, from before J1939
+j1587 = []
 
 [dependencies]
 canbus-core.workspace = true

@@ -23,6 +23,7 @@
 //! - `std` (default): all but the messages, [`Exchange`], [`Image`] and [`Server`]. Without it,
 //!   the crate is `no_std` and needs `alloc`.
 //! - `obd`: OBD-II (SAE J1979), which every car answers, in the module `obd`.
+//! - `lin`: the transport protocol of LIN, and the configuration of its nodes.
 //! - `kwp`, `tp20`, `kw1281`, `gmlan`: the modules of the same names, for control units from
 //!   before UDS.
 //! - `decode`: `UdsDecoder`, and a decoder in each of these modules, for traffic between
@@ -58,6 +59,8 @@ mod image;
 pub mod kw1281;
 #[cfg(feature = "kwp")]
 pub mod kwp;
+#[cfg(feature = "lin")]
+pub mod lin;
 #[cfg(any(feature = "kw1281", feature = "kwp"))]
 mod measured;
 mod memory;

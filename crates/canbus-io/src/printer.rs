@@ -51,7 +51,7 @@ impl fmt::Display for Line<'_> {
         let pick = |on: bool, yes: &'static str, no: &'static str| if on { yes } else { no };
         let flags = [
             pick(extended, "X", "S"),
-            direction(msg),
+            direction(msg.direction),
             pick(matches!(frame, Frame::Error(_)), "E", " "),
             pick(matches!(frame, Frame::Remote(_)), "R", " "),
             match frame {

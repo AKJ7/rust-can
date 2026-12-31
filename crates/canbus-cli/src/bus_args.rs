@@ -67,7 +67,7 @@ pub(crate) fn pair(text: &str) -> std::result::Result<(String, String), String> 
     }
 }
 
-fn filter(text: &str) -> std::result::Result<Filter, String> {
+pub(crate) fn filter(text: &str) -> std::result::Result<Filter, String> {
     let hex = |text: &str| {
         let digits = text.trim_start_matches("0x");
         u32::from_str_radix(digits, 16).map_err(|_| format!("`{text}` is not a hex number"))

@@ -408,7 +408,8 @@ fn files_are_as_in_cantools() {
     };
     for path in files() {
         // cantools can't read all formats.
-        let Some(format) = Format::from_path(&path).filter(|format| *format != Format::Dbf) else {
+        let known = |format: &Format| !matches!(format, Format::Dbf | Format::Ldf);
+        let Some(format) = Format::from_path(&path).filter(known) else {
             continue;
         };
         let frames = compare(&mut cantools, &path, format);

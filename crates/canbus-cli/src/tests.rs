@@ -225,6 +225,77 @@ fn recording_to_several_files() {
 }
 
 #[test]
+fn recording_around_triggers() {
+    let dir = Dir::new("trigger");
+    let bus = open("cli-trigger");
+    let path = dir.file("out.log");
+    let logger = Running::new(&format!(
+        "can logger -i virtual -c cli-trigger -f {path} --trigger 7E8 --trigger error --after 60"
+    ));
+    // Nothing is written yet.
+    let first = parsed(&["101#AA"]).remove(0);
+    for _ in 0..20 {
+        bus.send(&first, None).unwrap();
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+    send_until(&*bus, "7E8#", || {
+        std::fs::read_dir(&dir.0).unwrap().count() == 1
+    });
+    thread::sleep(Duration::from_millis(100));
+    logger.end().unwrap();
+    let file = std::fs::read_dir(&dir.0).unwrap().next().unwrap().unwrap();
+    let got = frames(file.path().to_str().unwrap());
+    assert!(got.starts_with(&[first]), "what came before is there");
+    assert!(got.ends_with(&parsed(&["7E8#"])));
+
+    for wrong in [
+        "--trigger 7E8",
+        "-f x.log --before 1",
+        "-f x.log --trigger x",
+    ] {
+        let line = format!("can logger -i virtual -c cli-trigger {wrong}");
+        assert!(Cli::try_parse_from(line.split_whitespace()).is_err());
+    }
+}
+
+#[test]
+fn converting_to_another_trc_version() {
+    let dir = Dir::new("trc");
+    let (from, to) = (dir.file("in.log"), dir.file("out.trc"));
+    write_log(&from, &[(0, "100#01")]);
+    can(&format!("can logconvert {from} {to} --trc-version 1.1")).unwrap();
+    let text = std::fs::read_to_string(&to).unwrap();
+    assert!(text.starts_with(";$FILEVERSION=1.1"), "{text}");
+    let line = format!("can logconvert {from} {to} --trc-version 4.0");
+    assert!(Cli::try_parse_from(line.split_whitespace()).is_err());
+}
+
+#[test]
+fn playing_from_a_time_on() {
+    let dir = Dir::new("from");
+    let bus = open("cli-from");
+    for extension in ["log", "asc", "blf", "pcapng"] {
+        let path = dir.file(&format!("in.{extension}"));
+        let log = [
+            (0, "100#01"),
+            (2_000, "101#"),
+            (5_000, "102#"),
+            (5_010, "103#"),
+        ];
+        write_log(&path, &log);
+        can(&format!(
+            "can player -i virtual -c cli-from {path} --from 5"
+        ))
+        .unwrap();
+        let got: Vec<Frame> = std::iter::from_fn(|| bus.recv(Some(Duration::ZERO)).unwrap())
+            .map(|m| m.frame)
+            .collect();
+        assert_eq!(got, parsed(&["102#", "103#"]), "{extension}");
+    }
+}
+
+#[test]
 fn printing() {
     let bus = open("cli-print");
     let logger = Running::new("can logger -i virtual -c cli-print");

@@ -27,8 +27,18 @@ impl Pgn {
     pub const ADDRESS_CLAIMED: Self = Self(0xEE00);
     /// Tells a node which address to use.
     pub const COMMANDED_ADDRESS: Self = Self(0xFED8);
+    #[cfg(feature = "diagnostics")]
+    pub(crate) const DM1: Self = Self(0xFECA);
+    #[cfg(feature = "diagnostics")]
+    pub(crate) const DM2: Self = Self(0xFECB);
     pub(crate) const TRANSPORT_CONTROL: Self = Self(0xEC00);
     pub(crate) const TRANSPORT_DATA: Self = Self(0xEB00);
+    pub(crate) const EXTENDED_CONTROL: Self = Self(0xC800);
+    pub(crate) const EXTENDED_DATA: Self = Self(0xC700);
+    /// Several parameter groups in a CAN FD frame.
+    pub(crate) const CONTAINER: Self = Self(0x2500);
+    pub(crate) const FD_CONTROL: Self = Self(0x4D00);
+    pub(crate) const FD_DATA: Self = Self(0x4E00);
 
     /// A parameter group number.
     ///
@@ -42,6 +52,12 @@ impl Pgn {
             return Err(J1939Error::InvalidPgn(raw));
         }
         Ok(pgn)
+    }
+
+    /// One that is known to be valid.
+    #[cfg(feature = "isobus")]
+    pub(crate) const fn known(raw: u32) -> Self {
+        Self(raw)
     }
 
     /// The number.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks that rust-can, rust-can-io, rust-can-isotp, rust-can-j1939, rust-can-canopen,
-# rust-can-uds and rust-can-db build without warnings with each feature alone, with none, and in the combinations that share code.
+# rust-can-uds, rust-can-db, rust-can-doip, rust-can-xcp and rust-can-a2l build without warnings with each feature alone, with none, and in the combinations that share code.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -31,13 +31,31 @@ for crate in rust-can-isotp rust-can-j1939 rust-can-canopen; do
     echo "$crate features: decode"
     cargo check --quiet --locked -p "$crate" --no-default-features --features decode "$@"
 done
+for features in diagnostics nmea2000 rvc isobus j1587 decode,nmea2000,rvc,isobus,j1587; do
+    for std in "" std,; do
+        echo "rust-can-j1939 features: $std$features"
+        cargo check --quiet --locked -p rust-can-j1939 --no-default-features --features "$std$features" "$@"
+    done
+done
+echo "rust-can-uds features: lin"
+cargo check --quiet --locked -p rust-can-uds --no-default-features --features lin "$@"
 for features in kwp tp20 kw1281 gmlan obd decode kwp,tp20,kw1281,gmlan,obd kwp,tp20,kw1281,gmlan,obd,decode; do
     for std in "" std,; do
         echo "rust-can-uds features: $std$features"
         cargo check --quiet --locked -p rust-can-uds --no-default-features --features "$std$features" "$@"
     done
 done
-for features in "" restbus; do
+for features in "" restbus lin; do
     echo "rust-can-db features: ${features:-none}"
     cargo check --quiet --locked -p rust-can-db --no-default-features --features "$features" "$@"
+done
+for features in "" tls; do
+    echo "rust-can-doip features: ${features:-none}"
+    cargo check --quiet --locked -p rust-can-doip --no-default-features --features "$features" "$@"
+done
+echo "rust-can-xcp"
+cargo check --quiet --locked -p rust-can-xcp "$@"
+for features in "" xcp; do
+    echo "rust-can-a2l features: ${features:-none}"
+    cargo check --quiet --locked -p rust-can-a2l --no-default-features --features "$features" "$@"
 done

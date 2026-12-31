@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use crate::{NULL_ADDRESS, Pgn};
 
-/// A message of up to 1785 bytes.
+/// A message: of up to 1785 bytes, or up to 117 MB if it is to one node.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct J1939Message {
     /// What it is about.

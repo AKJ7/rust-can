@@ -520,7 +520,7 @@ mod lin {
         assert_eq!(err.kind(), ErrorKind::InvalidInput);
 
         let output = Cursor::new(Vec::new());
-        let mut log = LogWriter::new(Format::Asc, output, WriteOptions::new()).unwrap();
+        let mut log = LogWriter::new(Format::Csv, output, WriteOptions::new()).unwrap();
         let msg = LinMessage::new(LinEvent::WakeUp, time(START));
         assert_eq!(
             log.write_lin(&msg).unwrap_err().kind(),

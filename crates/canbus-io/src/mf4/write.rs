@@ -6,19 +6,22 @@
 
 use std::io::Write as _;
 
-use canbus_core::{Direction, ErrorClass, Frame, Message, ProtocolViolation, frame::len_to_dlc};
+use canbus_core::lin::{Checksum, LinErrorKind, LinEvent, LinId, LinMessage};
+use canbus_core::{
+    Channel, Direction, ErrorClass, Frame, Message, ProtocolViolation, Timestamp, frame::len_to_dlc,
+};
 use chrono::{Local, Offset as _, TimeZone as _};
 use flate2::write::ZlibEncoder;
 
 use super::{
-    BUS_EVENT, BYTES, COUNTS_MISSING, FINISHED, FIXED, FLOAT, HEADER_SIZE, ID_SIZE, Kind,
+    BUS_EVENT, BYTES, COUNTS_MISSING, FINISHED, FIXED, FLOAT, HEADER_SIZE, ID_SIZE, KINDS, Kind,
     LITTLE_ENDIAN, MASTER, OFFSETS_VALID, PLAIN_BUS_EVENT, TRANSPOSED, UNFINISHED,
 };
 use crate::WriteOptions;
 use crate::text::raw_id;
 
 /// The parts of a record after the time: name, position and size. All types of frames have
-/// the same, as only records of one length can be transposed.
+/// the same size, as only records of one length can be transposed.
 const FIELDS: [(&str, usize, usize); 11] = [
     ("BusChannel", 8, 1),
     ("ID", 9, 4),
@@ -31,6 +34,17 @@ const FIELDS: [(&str, usize, usize); 11] = [
     ("ESI", 19, 1),
     ("ErrorType", 20, 1),
     ("DataBytes", 21, 64),
+];
+/// The same for LIN. Not all of them are there for each type.
+const LIN_FIELDS: [(&str, usize, usize); 8] = [
+    ("BusChannel", 8, 1),
+    ("ID", 9, 1),
+    ("Dir", 10, 1),
+    ("ReceivedDataByteCount", 11, 1),
+    ("DataLength", 12, 1),
+    ("DataBytes", 13, 8),
+    ("Checksum", 21, 1),
+    ("ChecksumModel", 22, 1),
 ];
 const FRAME_AT: usize = 8;
 /// Without the number of the channel group in front.
@@ -46,8 +60,8 @@ pub(crate) struct Writer {
     /// Everything before the data. Empty until the first message says when it starts.
     header: Vec<u8>,
     /// Where the header has the numbers of records.
-    counts_at: [usize; 3],
-    counts: [u64; 3],
+    counts_at: [usize; KINDS],
+    counts: [u64; KINDS],
     /// When the recording started, and how much later the last message was.
     start: u64,
     last: u64,
@@ -67,8 +81,8 @@ impl Writer {
         Self {
             options,
             header: Vec::new(),
-            counts_at: [0; 3],
-            counts: [0; 3],
+            counts_at: [0; KINDS],
+            counts: [0; KINDS],
             start: 0,
             last: 0,
             records: Vec::new(),
@@ -91,8 +105,30 @@ impl Writer {
 
     pub(crate) fn message(&mut self, out: &mut Vec<u8>, msg: &Message) -> Result<(), &'static str> {
         let (kind, fields) = fields(msg)?;
+        self.record(out, kind, msg.timestamp, msg.channel.as_ref(), &fields);
+        Ok(())
+    }
+
+    pub(crate) fn lin_message(
+        &mut self,
+        out: &mut Vec<u8>,
+        msg: &LinMessage,
+    ) -> Result<(), &'static str> {
+        let (kind, fields) = lin_fields(msg)?;
+        self.record(out, kind, msg.timestamp, msg.channel.as_ref(), &fields);
+        Ok(())
+    }
+
+    fn record(
+        &mut self,
+        out: &mut Vec<u8>,
+        kind: Kind,
+        time: Timestamp,
+        channel: Option<&Channel>,
+        fields: &Fields,
+    ) {
         if self.header.is_empty() {
-            self.start = msg.timestamp.as_nanos();
+            self.start = time.as_nanos();
             self.write_header(out, true);
         }
         // Only when there is another record, so that the last block is never empty.
@@ -100,7 +136,7 @@ impl Writer {
             self.write_block(out, false);
         }
         // Times must not decrease.
-        let time = msg.timestamp.as_nanos().saturating_sub(self.start);
+        let time = time.as_nanos().saturating_sub(self.start);
         self.last = self.last.max(time);
         #[allow(clippy::cast_precision_loss)] // from 104 days on
         let seconds = self.last as f64 / 1e9;
@@ -113,9 +149,8 @@ impl Writer {
         self.counts[number] += 1;
         self.records.push(record_id(number));
         self.records.extend(seconds.to_le_bytes());
-        self.records.push(self.options.index(msg.channel.as_ref()));
+        self.records.push(self.options.index(channel));
         self.records.extend(fields);
-        Ok(())
     }
 
     /// Writes the rest, and returns what the start of the file has to be replaced with.
@@ -162,16 +197,23 @@ impl Writer {
         time.extend([0; 3]);
         let history = self.block(*b"##FH", &[0, comment], &time);
 
-        let name = self.text(*b"##TX", "CAN");
-        // A bus, namely CAN
-        let source = self.block(*b"##SI", &[name, name, 0], &[2, 2, 0, 0, 0, 0, 0, 0]);
+        // Buses, namely CAN and LIN
+        let [can, lin] = [("CAN", 2), ("LIN", 3)].map(|(name, bus)| {
+            let name = self.text(*b"##TX", name);
+            self.block(*b"##SI", &[name, name, 0], &[2, bus, 0, 0, 0, 0, 0, 0])
+        });
         let time_name = self.text(*b"##TX", "Timestamp");
         let time_unit = self.text(*b"##MD", "<CNunit><TX>s</TX></CNunit>");
 
         let mut group = 0;
         for (number, kind) in Kind::ALL.into_iter().enumerate().rev() {
             let mut child = 0;
-            for (field, at, size) in FIELDS.into_iter().rev() {
+            let source = if kind.is_lin() { lin } else { can };
+            let fields: &[_] = if kind.is_lin() { &LIN_FIELDS } else { &FIELDS };
+            for (field, at, size) in fields.iter().copied().rev() {
+                if !has_field(kind, field) {
+                    continue;
+                }
                 let name = self.text(*b"##TX", &format!("{}.{field}", kind.name()));
                 let data_type = if size > 4 { BYTES } else { LITTLE_ENDIAN };
                 let data = channel(FIXED, data_type, at, size);
@@ -293,6 +335,15 @@ fn channel(kind: u8, data_type: u8, at: usize, size: usize) -> Vec<u8> {
     data
 }
 
+fn has_field(kind: Kind, field: &str) -> bool {
+    match kind {
+        Kind::LinSyncError | Kind::LinWakeUp => field == "BusChannel",
+        Kind::LinNoResponse => matches!(field, "BusChannel" | "ID"),
+        Kind::LinReceiveError | Kind::LinChecksumError => !field.starts_with("Checksum"),
+        _ => true,
+    }
+}
+
 fn position(address: u64) -> usize {
     usize::try_from(address).expect("the header is small")
 }
@@ -307,7 +358,7 @@ fn put(header: &mut [u8], at: usize, bytes: &[u8]) {
 }
 
 fn record_id(number: usize) -> u8 {
-    u8::try_from(number + 1).expect("there are three")
+    u8::try_from(number + 1).expect("there are few")
 }
 
 /// How much later the local time is than UTC, in minutes.
@@ -327,8 +378,40 @@ fn transpose(records: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// The record of a message from the identifier on.
-fn fields(msg: &Message) -> Result<(Kind, [u8; RECORD_SIZE - FRAME_AT - 1]), &'static str> {
+/// The part of a record from the identifier on.
+type Fields = [u8; RECORD_SIZE - FRAME_AT - 1];
+
+fn lin_fields(msg: &LinMessage) -> Result<(Kind, Fields), &'static str> {
+    let mut record = [0; RECORD_SIZE - FRAME_AT - 1];
+    record[0] = msg.frame.id().map_or(0, LinId::as_raw);
+    record[1] = (msg.direction == Direction::Tx).into();
+    let mut data: &[u8] = &[];
+    let kind = match &msg.frame {
+        LinEvent::Frame(f) => {
+            data = f.data();
+            record[12] = f.checksum();
+            record[13] = (f.checksum_type() == Checksum::Enhanced).into();
+            Kind::LinFrame
+        }
+        LinEvent::NoResponse(_) => Kind::LinNoResponse,
+        LinEvent::Error(e) => {
+            data = e.data();
+            match e.kind() {
+                LinErrorKind::Checksum => Kind::LinChecksumError,
+                LinErrorKind::Sync => Kind::LinSyncError,
+                _ => Kind::LinReceiveError,
+            }
+        }
+        LinEvent::WakeUp => Kind::LinWakeUp,
+        _ => return Err("MF4 files can't hold that a LIN bus goes to sleep"),
+    };
+    let len = u8::try_from(data.len()).unwrap_or(0);
+    (record[2], record[3]) = (len, len);
+    record[4..4 + data.len()].copy_from_slice(data);
+    Ok((kind, record))
+}
+
+fn fields(msg: &Message) -> Result<(Kind, Fields), &'static str> {
     let (raw, extended) = raw_id(&msg.frame);
     let data = msg.frame.data();
     let mut dlc = u8::try_from(data.len()).unwrap_or(0);

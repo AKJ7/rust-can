@@ -864,6 +864,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
 
 [[package]]
+name = "if-addrs"
+version = "0.13.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b2eeee38fef3aa9b4cc5f1beea8a2444fc00e7377cafae396de3f5c2065e24"
+dependencies = [
+ "libc",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "indoc"
 version = "2.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1528,6 +1538,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-can-a2l"
+version = "0.6.0"
+dependencies = [
+ "proptest",
+ "roxmltree",
+ "rust-can",
+ "rust-can-core",
+ "rust-can-xcp",
+]
+
+[[package]]
 name = "rust-can-bridge32"
 version = "0.6.0"
 dependencies = [
@@ -1591,6 +1612,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-can-doip"
+version = "0.6.0"
+dependencies = [
+ "if-addrs",
+ "log",
+ "proptest",
+ "rust-can",
+ "rust-can-core",
+ "rust-can-isotp",
+ "rust-can-uds",
+ "rustls",
+]
+
+[[package]]
 name = "rust-can-io"
 version = "0.6.0"
 dependencies = [
@@ -1633,6 +1668,17 @@ dependencies = [
  "rust-can",
  "rust-can-core",
  "rust-can-isotp",
+]
+
+[[package]]
+name = "rust-can-xcp"
+version = "0.6.0"
+dependencies = [
+ "bitflags 2.13.2",
+ "log",
+ "proptest",
+ "rust-can",
+ "rust-can-core",
 ]
 
 [[package]]
@@ -2750,6 +2796,15 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
+dependencies = [
+ "windows-targets",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.59.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets",
 ]

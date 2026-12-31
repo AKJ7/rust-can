@@ -2,7 +2,8 @@
 //!
 //! [`open`] gives a [`LinBus`], which has headers, responses and checksums as they are.
 //! [`canbus::open`](crate::open) opens the same interfaces as a [`Bus`](crate::Bus) that shows
-//! LIN as CAN frames, for programs that only know those: see [`LinAsCan`].
+//! LIN as CAN frames, for programs that only know those: see [`LinAsCan`]. Except for
+//! `virtual`, which is a CAN bus there.
 //!
 //! | Interface | Adapters | Channel |
 //! | --- | --- | --- |
@@ -11,6 +12,7 @@
 //! | `kvaser_lin` | Kvaser's, through `LINlib` (Windows, Linux) | the CANlib channel number, from `0` |
 //! | `vector_lin` | Vector's, through the XL Driver Library (Windows) | the number among all channels, from `0` |
 //! | `tosun_lin` | TOSUN's, through `libTSCAN` (Windows, Linux) | `[SERIAL:]NUMBER`, from `0` |
+//! | `virtual` | none: a bus inside this process, for tests and simulations | any name |
 //!
 //! The channel may end in `@master` (the default) or `@slave`. The bitrate is the baud rate,
 //! 1000 to 20000, and 19200 if there is none. These options are read from
@@ -48,6 +50,8 @@ mod schedule;
 mod sllin;
 #[cfg(feature = "tosun_lin")]
 pub(crate) mod tosun;
+#[cfg(feature = "virtual")]
+mod virtual_bus;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -55,7 +59,7 @@ use std::time::Duration;
 pub use canbus_core::lin::*;
 
 pub use as_can::LinAsCan;
-pub use schedule::{Schedule, ScheduleTask};
+pub use schedule::{Between, Schedule, ScheduleTask};
 pub use sllin::Sllin;
 
 use crate::vendor::{self, Reading, Receiver};
@@ -77,6 +81,8 @@ const BACKENDS: &[(&str, OpenFn)] = &[
     ("tosun_lin", tosun::open),
     #[cfg(feature = "vector_lin")]
     ("vector_lin", crate::vector::lin::open),
+    #[cfg(feature = "virtual")]
+    ("virtual", virtual_bus::open),
 ];
 
 /// The names that [`open`] accepts, sorted.
@@ -180,6 +186,13 @@ pub(crate) trait Driver: Send + Sync {
     fn send_header(&self, id: LinId, len: Option<u8>) -> Result<()>;
     /// Slave: sets a response.
     fn set_response(&self, frame: &LinFrame) -> Result<()>;
+    /// Slave: sets responses that are given once.
+    fn respond_once(&self, _: LinId, _: &[LinFrame]) -> Result<()> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "this LIN interface can't give a response only once",
+        ))
+    }
     /// The next message, waiting no longer than it is told. Own ones are always reported,
     /// as `Tx`.
     fn read(&self, wait: Duration) -> Result<Reading<LinMessage>>;
@@ -267,6 +280,18 @@ impl<D: Driver> LinBus for LinChannel<D> {
         self.check_mode(LinMode::Slave)?;
         self.check_checksum(frame)?;
         self.driver.set_response(frame)
+    }
+
+    fn respond_once(&self, id: LinId, frames: &[LinFrame]) -> Result<()> {
+        self.check_mode(LinMode::Slave)?;
+        for frame in frames {
+            self.check_checksum(frame)?;
+            if frame.id() != id {
+                let what = "a response has another identifier than its header";
+                return Err(Error::new(ErrorKind::InvalidInput, what));
+            }
+        }
+        self.driver.respond_once(id, frames)
     }
 
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<LinMessage>> {

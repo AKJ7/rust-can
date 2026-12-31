@@ -3,6 +3,43 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor
 version may break existing code. All crates share their version.
 
+## Unreleased
+
+DoIP, XCP, CCP and A2L, the rest of the J1939 family, LIN descriptions and diagnostics, and what the
+log formats lacked. None of it has been tried on a real vehicle, control unit or tractor, or with
+files from CANoe or data loggers. Where a standard isn't free, the layouts are those of open
+implementations, which the documentation names.
+
+- **DoIP:** the new crate `rust-can-doip` finds vehicles and carries UDS over Ethernet, over TCP or,
+  with the feature `tls`, TLS. `Gateway` is the other end, with simulated control units or in front of
+  a CAN bus. Tested against `doipclient` and CANExplorer.
+- **XCP and CCP:** the new crate `rust-can-xcp` reads and writes memory, measures, stimulates and
+  programs, over CAN, CAN FD, UDP and TCP. It has a simulated slave. Tested against pyXCP and
+  CANExplorer.
+- **A2L:** the new crate `rust-can-a2l` reads A2L files and converts values, curves and maps, also
+  directly in a control unit with the feature `xcp`. It reads CDFX files and changes the values in
+  them. Tested against pya2l and CANExplorer.
+- **J1939:** messages of up to 117 MB with the extended transport protocol, and J1939-22 on CAN FD.
+  New features are `diagnostics` (DM1 and DM2), `isobus` (a client for the virtual terminal and the
+  task controller), `nmea2000`, `rvc` and `j1587`.
+- **LIN descriptions:** `rust-can-db` reads and writes LDF files, and with the feature `lin` makes a
+  `Schedule` of theirs. Schedules can have sporadic frames, and slots for diagnostics in between. Tested against `ldfparser`.
+- **LIN diagnostics:** the feature `lin` of `rust-can-uds` has LIN's transport protocol as a
+  `Transport`, so UDS works on LIN nodes, and it assigns addresses and identifiers.
+- **Log files:**
+  - pcap and pcapng, for Wireshark and tcpdump, with CAN, CAN FD, CAN XL and LIN. Also in Python.
+  - LIN in ASC and MF4, and CAN XL in BLF and TRC. `LogReader::next_entry` and
+    `LogWriter::write_entry` have CAN and LIN messages in one order, and `convert` keeps both.
+  - TRC files of all versions from 1.0 to 3.0 are read, and `WriteOptions::trc_version` chooses the
+    one to write.
+  - `LogReader::seek` goes on at a time, in most formats without reading the file up to there.
+  - `TriggeredWriter` keeps the last seconds in memory, and writes them when something happens.
+  - **Fixed:** the frame types `FE` and `BI` in TRC files were swapped, as they are in python-can.
+    By PEAK's description, `FE` has only the error state indicator, and `BI` also the faster bit
+    rate. Files with such frames that were written by earlier versions are now read differently.
+- **Command line:** `can logger --trigger` records around a message or an error frame, `--trc-version`
+  chooses the version of TRC files, and `can player --from` starts later.
+
 ## 0.6.0 (2026-12-30)
 
 UDS, OBD-II and the diagnostics before them, signal databases, decoding of recorded traffic,

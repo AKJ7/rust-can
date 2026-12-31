@@ -9,7 +9,7 @@ use canbus::{Decoder as _, Decoders, Error, ErrorKind, IdExt as _, Message, Resu
 use canbus_db::{Database, Decoded};
 
 use crate::database::{LoadArgs, decode};
-use crate::logger::write_options;
+use crate::logger::WriteArgs;
 use crate::output::{Env, count};
 use crate::protocols::{self, ProtocolArgs};
 
@@ -20,9 +20,8 @@ pub(crate) struct Args {
     /// The file to write, replacing one that exists
     output: PathBuf,
 
-    /// How much to compress BLF, MF4 and .gz files, from 0 (not) to 9 (slowly)
-    #[arg(long, alias = "compression_level", value_name = "LEVEL", value_parser = clap::value_parser!(u32).range(0..=9))]
-    compression_level: Option<u32>,
+    #[command(flatten)]
+    write: WriteArgs,
 
     /// Write the values that the messages have by this database, one in each row of a csv file
     #[arg(short, long, value_name = "FILE")]
@@ -46,8 +45,7 @@ pub(crate) fn run(args: &Args, env: &Env) -> Result<()> {
     if let Some(decoders) = args.protocols.decoders() {
         return write_protocols(args, decoders, env);
     }
-    let options = write_options(args.compression_level);
-    let done = canbus_io::convert_with(&args.input, &args.output, options)?;
+    let done = canbus_io::convert_with(&args.input, &args.output, args.write.options())?;
     eprintln!("converted {}", count(done.messages, "message"));
     if done.left_out > 0 {
         let left_out = count(done.left_out, "message");

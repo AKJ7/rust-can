@@ -51,6 +51,8 @@ pub enum DbError {
     UnknownMessage(String),
     /// No signal has this name.
     UnknownSignal(String),
+    /// No schedule has this name.
+    UnknownSchedule(String),
     /// No message has the identifier of this frame, or it is not a data frame.
     NoMessage,
     /// A value does not fit into a signal, or is outside of the limits in the file.
@@ -85,11 +87,12 @@ impl fmt::Display for DbError {
             Self::Invalid(problem) => write!(f, "{problem}"),
             Self::UnknownFormat(name) => write!(
                 f,
-                "can't tell the format of `{name}`: it should end in .dbc, .arxml, .kcd, .sym or .dbf"
+                "can't tell the format of `{name}`: it should end in .dbc, .arxml, .kcd, .sym, .dbf or .ldf"
             ),
             Self::UnknownEncoding(name) => write!(f, "unknown text encoding `{name}`"),
             Self::UnknownMessage(name) => write!(f, "there is no message `{name}`"),
             Self::UnknownSignal(name) => write!(f, "there is no signal `{name}`"),
+            Self::UnknownSchedule(name) => write!(f, "there is no schedule `{name}`"),
             Self::NoMessage => f.write_str("the database has no message for this frame"),
             Self::OutOfRange { signal, value } => {
                 write!(f, "{value} is out of range for the signal `{signal}`")

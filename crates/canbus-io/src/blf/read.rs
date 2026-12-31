@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Seek as _, SeekFrom};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::thread;
@@ -110,13 +110,23 @@ impl Reader {
                 format!("{name}: this is not a BLF file"),
             ));
         };
+        Self::start(input, (size - FILE_HEADER_USED) as u64, header, name)
+    }
+
+    /// Starts the thread, which passes over `skip` bytes first.
+    fn start(
+        input: Input<impl Read + Send + 'static>,
+        skip: u64,
+        header: Header,
+        name: String,
+    ) -> Result<Self> {
         let (send, pieces) = sync_channel(PIECES_AHEAD);
         let (used, reuse) = channel();
         let unpacker = Unpacker { input, send, reuse };
         // It ends by itself: at the end of the file, or when nobody receives any more.
         thread::Builder::new()
             .name("canbus-blf".into())
-            .spawn(move || unpacker.run((size - FILE_HEADER_USED) as u64))
+            .spawn(move || unpacker.run(skip))
             .map_err(|e| failed(&name, "can't start a thread", e))?;
         Ok(Self {
             name,
@@ -129,6 +139,43 @@ impl Reader {
             in_damage: false,
             damaged: 0,
         })
+    }
+
+    /// Opens a file at the last container that starts with a message before this time. `None`
+    /// if that is the first one, or if the containers can't be passed over.
+    pub(crate) fn open_near(path: &Path, name: &str, target: u64) -> Result<Option<Self>> {
+        let failed = |e| failed(name, "reading failed", e);
+        let mut file = BufReader::new(File::open(path).map_err(failed)?);
+        let Some((header, containers)) = containers(&mut file).map_err(failed)? else {
+            return Ok(None);
+        };
+        // The container at `low` starts before the time, and that at `high` doesn't.
+        let (mut low, mut high) = (0, containers.len());
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            let time = first_time(&mut file, containers[middle], &header).map_err(failed)?;
+            let Some(time) = time else {
+                return Ok(None);
+            };
+            if time < target {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        if low == 0 {
+            return Ok(None);
+        }
+        file.seek(SeekFrom::Start(containers[low]))
+            .map_err(failed)?;
+        let input = Input {
+            inner: file,
+            error: None,
+        };
+        let mut reader = Self::start(input, 0, header, name.to_owned())?;
+        // It can start in the middle of an object, which is no damage.
+        reader.in_damage = true;
+        Ok(Some(reader))
     }
 
     /// What the file's header says.
@@ -238,6 +285,85 @@ impl Reader {
             log::warn!("{}: damaged, as {why}", self.name);
         }
     }
+}
+
+/// Where the containers of a file are. `None` if there are other objects between them, or if
+/// it is damaged.
+fn containers(file: &mut BufReader<File>) -> io::Result<Option<(Header, Vec<u64>)>> {
+    let size = file.get_ref().metadata()?.len();
+    let mut start = [0; FILE_HEADER_USED];
+    file.read_exact(&mut start)?;
+    let Some((header, header_size)) = Header::decode(&start) else {
+        return Ok(None);
+    };
+    let mut at = header_size as u64;
+    let mut containers = Vec::new();
+    // The last bytes can be padding, or what a crash left.
+    while at + ((BASE_HEADER_SIZE + MAX_PADDING) as u64) < size {
+        let mut bytes = [0; BASE_HEADER_SIZE + MAX_PADDING];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut bytes)?;
+        let padding = (0..=MAX_PADDING).find(|n| bytes[*n..].starts_with(OBJECT_SIGNATURE));
+        let object = padding.map_or(&[][..], |n| &bytes[n..]);
+        let object_size = u32_at(object, 8).unwrap_or_default();
+        if u32_at(object, 12) != Some(LOG_CONTAINER)
+            || (object_size as usize) < BASE_HEADER_SIZE + 16
+        {
+            return Ok(None);
+        }
+        at += padding.unwrap_or_default() as u64;
+        containers.push(at);
+        at += u64::from(object_size);
+    }
+    Ok((!containers.is_empty()).then_some((header, containers)))
+}
+
+/// The time of the first message that starts in a container, in nanoseconds. `None` if none is
+/// found.
+fn first_time(file: &mut BufReader<File>, at: u64, header: &Header) -> io::Result<Option<u64>> {
+    file.seek(SeekFrom::Start(at))?;
+    let mut container = [0; BASE_HEADER_SIZE + 16];
+    file.read_exact(&mut container)?;
+    let size = u32_at(&container, 8).unwrap_or_default() as usize;
+    let packed = (&mut *file).take(size.saturating_sub(container.len()) as u64);
+    let mut bytes = Vec::new();
+    // What can't be decompressed is just not there.
+    let _ = match u16_at(&container, BASE_HEADER_SIZE) {
+        Some(NOT_COMPRESSED) => packed.take(PIECE as u64).read_to_end(&mut bytes),
+        Some(ZLIB) => flate2::bufread::ZlibDecoder::new(packed)
+            .take(PIECE as u64)
+            .read_to_end(&mut bytes),
+        _ => return Ok(None),
+    };
+    let start = header.start.map_or(0, |t| t.as_nanos());
+    for at in 0..bytes.len() {
+        let rest = &bytes[at..];
+        if !rest.starts_with(OBJECT_SIGNATURE) {
+            continue;
+        }
+        let header_size = usize::from(u16_at(rest, 4).unwrap_or_default());
+        let size = u32_at(rest, 8).unwrap_or_default() as usize;
+        let Some(object) = rest.get(..size).filter(|o| o.len() >= header_size) else {
+            continue;
+        };
+        let (head, data) = object.split_at(header_size);
+        let object = Object {
+            kind: u32_at(rest, 12).unwrap_or_default(),
+            start,
+            header: head,
+            data,
+        };
+        let time = match object.message() {
+            Some(msg) => msg.ok().map(|msg| msg.timestamp),
+            None => object
+                .lin_message()
+                .and_then(|msg| Some(msg.ok()?.timestamp)),
+        };
+        if let Some(time) = time {
+            return Ok(Some(time.as_nanos()));
+        }
+    }
+    Ok(None)
 }
 
 /// Remembers the input's own errors, to tell them from those of the decompression.

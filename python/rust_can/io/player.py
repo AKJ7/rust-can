@@ -17,6 +17,8 @@ from ._formats import (
     CanutilsLogReader,
     CSVReader,
     MF4Reader,
+    PcapNgReader,
+    PcapReader,
     TRCReader,
 )
 from .generic import BinaryIOMessageReader, MessageReader
@@ -31,6 +33,8 @@ MESSAGE_READERS: dict[str, type[MessageReader]] = {
     ".db": SqliteReader,
     ".log": CanutilsLogReader,
     ".mf4": MF4Reader,
+    ".pcap": PcapReader,
+    ".pcapng": PcapNgReader,
     ".trc": TRCReader,
 }
 

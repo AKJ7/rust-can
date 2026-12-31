@@ -1,0 +1,30 @@
+[package]
+name = "rust-can-xcp"
+description = "XCP and CCP for the rust-can crate: measuring and calibrating control units"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["can", "xcp", "ccp", "calibration", "automotive"]
+categories = ["network-programming"]
+readme = "README.md"
+
+[lib]
+name = "canbus_xcp"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+bitflags.workspace = true
+canbus-core = { workspace = true, features = ["std"] }
+log.workspace = true
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["virtual"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

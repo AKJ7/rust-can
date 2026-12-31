@@ -59,7 +59,7 @@ isn't here.
 ## Log files
 
 `LogReader` and `Logger` choose by the extension: `.asc`, `.blf`, `.csv`, `.db` (SQLite), `.log`
-(candump), `.mf4` (without `asammdf`) and `.trc`. Text files can also end in `.gz`.
+(candump), `.mf4` (without `asammdf`), `.pcap`, `.pcapng` and `.trc`. Text files can also end in `.gz`.
 
 ```python
 import rust_can
@@ -72,7 +72,7 @@ for msg in rust_can.LogReader("drive.blf"):
   them, such as a standard identifier above 0x7FF.
 - **Appending** with `append=True` works for BLF, candump, CSV and SQLite.
 - **`log_event`** writes comments into ASC and BLF files.
-- **CAN XL frames** can only be in candump's logs.
+- **CAN XL frames** can be in candump's logs, BLF, pcap and pcapng.
 - **TRC files** are written in version 2.1, and their channels count from 0 when read.
 
 ## Protocols

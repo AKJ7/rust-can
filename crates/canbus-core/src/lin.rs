@@ -7,10 +7,11 @@
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
 use core::fmt;
 use core::time::Duration;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::frame::FrameError;
 use crate::message::Message;
 
@@ -435,6 +436,23 @@ pub trait LinBus: Send + Sync {
     /// that can't, and otherwise those of [`LinBus::publish`].
     fn set_response(&self, frame: &LinFrame) -> Result<()>;
 
+    /// Gives these responses to the next headers with this identifier, one each, before the
+    /// one of [`LinBus::set_response`]. They replace those that are still waiting. This is
+    /// how a slave sends a message of several frames.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported) unless this is a slave of an
+    /// adapter that can, [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) for a
+    /// frame with another identifier, and otherwise those of [`LinBus::publish`].
+    fn respond_once(&self, id: LinId, frames: &[LinFrame]) -> Result<()> {
+        let _ = (id, frames);
+        Err(Error::new(
+            crate::error::ErrorKind::Unsupported,
+            "this LIN interface can't give a response only once",
+        ))
+    }
+
     /// Receives what happens next, waiting at most `timeout`. `Ok(None)` means the timeout
     /// ran out.
     ///
@@ -448,27 +466,36 @@ pub trait LinBus: Send + Sync {
     fn recv(&self, timeout: Option<Duration>) -> Result<Option<LinMessage>>;
 }
 
-impl<B: LinBus + ?Sized> LinBus for Box<B> {
-    fn info(&self) -> &LinInfo {
-        (**self).info()
-    }
+macro_rules! forward {
+    ($($pointer:ty),*) => {$(
+        impl<B: LinBus + ?Sized> LinBus for $pointer {
+            fn info(&self) -> &LinInfo {
+                (**self).info()
+            }
 
-    fn publish(&self, frame: &LinFrame) -> Result<()> {
-        (**self).publish(frame)
-    }
+            fn publish(&self, frame: &LinFrame) -> Result<()> {
+                (**self).publish(frame)
+            }
 
-    fn send_header(&self, id: LinId, len: Option<u8>) -> Result<()> {
-        (**self).send_header(id, len)
-    }
+            fn send_header(&self, id: LinId, len: Option<u8>) -> Result<()> {
+                (**self).send_header(id, len)
+            }
 
-    fn set_response(&self, frame: &LinFrame) -> Result<()> {
-        (**self).set_response(frame)
-    }
+            fn set_response(&self, frame: &LinFrame) -> Result<()> {
+                (**self).set_response(frame)
+            }
 
-    fn recv(&self, timeout: Option<Duration>) -> Result<Option<LinMessage>> {
-        (**self).recv(timeout)
-    }
+            fn respond_once(&self, id: LinId, frames: &[LinFrame]) -> Result<()> {
+                (**self).respond_once(id, frames)
+            }
+
+            fn recv(&self, timeout: Option<Duration>) -> Result<Option<LinMessage>> {
+                (**self).recv(timeout)
+            }
+        }
+    )*};
 }
+forward!(Box<B>, Arc<B>);
 
 #[cfg(test)]
 mod tests {

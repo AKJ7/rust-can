@@ -1,20 +1,22 @@
 //! `can logger`: records a bus.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use canbus::{Decoder as _, Decoders, Error, ErrorKind, Listener, Message, Notifier, Result};
-use canbus_io::{RotatingWriter, WriteOptions};
+use canbus::{
+    Decoder as _, Decoders, Error, ErrorKind, Filter, Frame, Listener, Message, Notifier, Result,
+};
+use canbus_io::{RotatingWriter, TrcVersion, TriggeredWriter, WriteOptions};
 
-use crate::bus_args::BusArgs;
+use crate::bus_args::{BusArgs, filter};
 use crate::output::{Env, Stop, count};
 use crate::protocols::{self, ProtocolArgs};
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Args {
     /// The file to write, replacing one that exists. Its extension says the format: blf,
-    /// asc, log, trc, csv or txt. Without it, the messages are printed
+    /// asc, log, trc, csv, mf4, db, pcap, pcapng or txt. Without it, the messages are printed
     #[arg(short, long, alias = "file_name", value_name = "FILE")]
     file_name: Option<PathBuf>,
 
@@ -26,9 +28,21 @@ pub(crate) struct Args {
     #[arg(long, value_name = "SECONDS", value_parser = seconds, requires = "file_name")]
     file_time: Option<Duration>,
 
-    /// How much to compress BLF, MF4 and .gz files, from 0 (not) to 9 (slowly)
-    #[arg(long, alias = "compression_level", value_name = "LEVEL", value_parser = clap::value_parser!(u32).range(0..=9))]
-    compression_level: Option<u32>,
+    /// Only write a file when a message with this hex identifier comes, or with `error` an
+    /// error frame. Each time gives a file with the time in its name. Can be given several times
+    #[arg(long, value_name = "ID[:MASK]", value_parser = trigger, requires = "file_name", conflicts_with_all = ["file_size", "file_time"])]
+    trigger: Vec<Trigger>,
+
+    /// How many seconds before the trigger the file starts
+    #[arg(long, value_name = "SECONDS", value_parser = seconds, default_value = "10", requires = "trigger")]
+    before: Duration,
+
+    /// How many seconds after the last trigger the file ends
+    #[arg(long, value_name = "SECONDS", value_parser = seconds, default_value = "10", requires = "trigger")]
+    after: Duration,
+
+    #[command(flatten)]
+    write: WriteArgs,
 
     /// End after this many messages
     #[arg(short = 'n', long, value_name = "MESSAGES", value_parser = clap::value_parser!(u64).range(1..))]
@@ -43,6 +57,53 @@ pub(crate) struct Args {
 
     #[command(flatten)]
     bus: BusArgs,
+}
+
+/// How to write a file.
+#[derive(Debug, clap::Args)]
+pub(crate) struct WriteArgs {
+    /// How much to compress BLF, MF4 and .gz files, from 0 (not) to 9 (slowly)
+    #[arg(long, alias = "compression_level", value_name = "LEVEL", value_parser = clap::value_parser!(u32).range(0..=9))]
+    compression_level: Option<u32>,
+
+    /// The version of TRC files: 1.0 to 1.3, 2.0, 2.1 or 3.0, the only one with CAN XL
+    #[arg(long, value_name = "VERSION", default_value_t)]
+    trc_version: TrcVersion,
+}
+
+impl WriteArgs {
+    pub(crate) fn options(&self) -> WriteOptions {
+        let options = WriteOptions::new().trc_version(self.trc_version);
+        match self.compression_level {
+            Some(level) => options.compression(level),
+            None => options,
+        }
+    }
+}
+
+/// What starts a file.
+#[derive(Debug, Clone, Copy)]
+enum Trigger {
+    Error,
+    Id(Filter),
+}
+
+impl Trigger {
+    fn is_met(&self, frame: &Frame) -> bool {
+        // Filters also let error frames through.
+        match (self, matches!(frame, Frame::Error(_))) {
+            (Self::Error, is_error) => is_error,
+            (Self::Id(filter), is_error) => !is_error && filter.matches(frame),
+        }
+    }
+}
+
+fn trigger(text: &str) -> std::result::Result<Trigger, String> {
+    if text.eq_ignore_ascii_case("error") {
+        return Ok(Trigger::Error);
+    }
+    let whole = format!("{text}:1FFFFFFF");
+    filter(if text.contains(':') { text } else { &whole }).map(Trigger::Id)
 }
 
 pub(crate) fn seconds(text: &str) -> std::result::Result<Duration, String> {
@@ -66,11 +127,31 @@ fn bytes(text: &str) -> std::result::Result<u64, String> {
     }
 }
 
-pub(crate) fn write_options(level: Option<u32>) -> WriteOptions {
-    let options = WriteOptions::new();
-    match level {
-        Some(level) => options.compression(level),
-        None => options,
+/// The files being written.
+enum Files {
+    Rotating(RotatingWriter),
+    Triggered(TriggeredWriter),
+}
+
+impl Files {
+    fn create(args: &Args, path: &Path) -> Result<Self> {
+        let options = args.write.options();
+        if !args.trigger.is_empty() {
+            let triggers = args.trigger.clone();
+            let file = TriggeredWriter::create(path, options)?
+                .before(args.before)
+                .after(args.after)
+                .when(move |msg| triggers.iter().any(|t| t.is_met(&msg.frame)));
+            return Ok(Self::Triggered(file));
+        }
+        let mut file = RotatingWriter::create(path, options)?;
+        if let Some(size) = args.file_size {
+            file = file.max_size(size);
+        }
+        if let Some(age) = args.file_time {
+            file = file.max_age(age);
+        }
+        Ok(Self::Rotating(file))
     }
 }
 
@@ -79,13 +160,14 @@ pub(crate) fn write_options(level: Option<u32>) -> WriteOptions {
 struct Progress {
     recorded: u64,
     left_out: u64,
+    triggers: u32,
     /// Why no more will come.
     closed: Option<Error>,
 }
 
 struct Recorder {
     /// Printed if there is none.
-    file: Option<RotatingWriter>,
+    file: Option<Files>,
     env: Env,
     /// What printed messages mean.
     decoders: Option<Decoders>,
@@ -114,8 +196,19 @@ impl Listener for Recorder {
         if self.done.is_set() {
             return;
         }
-        match &mut self.file {
-            Some(file) => match file.write(msg) {
+        let written = match &mut self.file {
+            Some(Files::Rotating(file)) => Some(file.write(msg)),
+            Some(Files::Triggered(file)) => {
+                let result = file.write(msg);
+                let (triggers, left_out) = (file.triggers(), file.left_out());
+                let mut progress = self.progress();
+                (progress.triggers, progress.left_out) = (triggers, left_out);
+                Some(result)
+            }
+            None => None,
+        };
+        match written {
+            Some(result) => match result {
                 Ok(()) => {}
                 Err(e) if e.kind() == ErrorKind::Unsupported => {
                     log::debug!("left out a message: {e}");
@@ -152,7 +245,8 @@ impl Listener for Recorder {
 
     fn stop(&mut self) -> Result<()> {
         match self.file.take() {
-            Some(file) => file.finish(),
+            Some(Files::Rotating(file)) => file.finish(),
+            Some(Files::Triggered(file)) => file.finish(),
             None => Ok(()),
         }
     }
@@ -167,20 +261,13 @@ pub(crate) fn run(args: &Args, env: &Env) -> Result<()> {
     // The bus first: a wrong name should not cost an old recording.
     let bus = args.bus.open()?;
     let file = match &args.file_name {
-        Some(path) => {
-            let mut file = RotatingWriter::create(path, write_options(args.compression_level))?;
-            if let Some(size) = args.file_size {
-                file = file.max_size(size);
-            }
-            if let Some(age) = args.file_time {
-                file = file.max_age(age);
-            }
-            Some(file)
-        }
+        Some(path) => Some(Files::create(args, path)?),
         None => None,
     };
     let to_file = file.is_some();
-    if to_file {
+    if !args.trigger.is_empty() {
+        eprintln!("waiting for the trigger; Ctrl+C ends it");
+    } else if to_file {
         eprintln!("recording; Ctrl+C ends it");
     }
     let progress = Arc::<Mutex<Progress>>::default();
@@ -206,7 +293,12 @@ pub(crate) fn run(args: &Args, env: &Env) -> Result<()> {
     notifier.stop()?;
 
     let mut progress = progress.lock().unwrap_or_else(PoisonError::into_inner);
-    if to_file {
+    if !args.trigger.is_empty() {
+        eprintln!(
+            "recorded around {}",
+            count(progress.triggers.into(), "trigger")
+        );
+    } else if to_file {
         eprintln!("recorded {}", count(progress.recorded, "message"));
     }
     if progress.left_out > 0 {

@@ -24,16 +24,20 @@ In code, the crate is called `canbus`.
 
 - **`rust-can`** opens buses by name, from code, a string, or python-can's configuration
   files. With the `tokio` feature, every bus is also async.
-- **`rust-can-io`** reads and writes log files: BLF, MF4, ASC, candump, TRC, CSV and
-  python-can's SQLite databases.
+- **`rust-can-io`** reads and writes log files: BLF, MF4, ASC, candump, TRC, CSV, pcap, pcapng
+  and python-can's SQLite databases.
 - **`rust-can-isotp`** has ISO-TP, for messages longer than a frame, as in UDS and OBD-II.
-- **`rust-can-j1939`** has SAE J1939, the protocol of trucks, buses and farm machines.
+- **`rust-can-j1939`** has SAE J1939, the protocol of trucks, buses and farm machines, also on
+  CAN FD, with fault codes, ISOBUS, and the names of NMEA 2000 and RV-C.
 - **`rust-can-canopen`** has CANopen, the protocol of machines and drives, for devices and
   masters.
 - **`rust-can-uds`** has UDS, to diagnose and flash control units, OBD-II, and the diagnostics
-  before UDS: KWP2000, KW1281 and GMLAN.
+  before UDS: KWP2000, KW1281 and GMLAN. It also configures and diagnoses LIN nodes.
+- **`rust-can-doip`** has DoIP, which carries UDS over Ethernet.
+- **`rust-can-xcp`** has XCP and CCP, to measure and tune the variables of a running control unit.
+- **`rust-can-a2l`** reads A2L files, which say where those variables are.
 - **`rust-can-db`** has signal databases: what the bits of each message mean, from DBC, ARXML,
-  KCD, SYM and DBF files.
+  KCD, SYM and DBF files, and LDF files for LIN.
 - **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
 - **`rust-can-bridge32`** runs 32-bit J2534 and RP1210 drivers for 64-bit programs.
 - **`rust-can-core`** has the frame types, bit timing and the `Bus` trait. It is `no_std`.
@@ -140,6 +144,37 @@ Flash::new().with_security(0x11, key).run(&ecu, &image, |progress| println!("{pr
 
 It also asks several control units at once, and has a simulated one for tests.
 
+## DoIP
+
+`rust-can-doip` finds vehicles on the network and carries UDS over Ethernet (ISO 13400-2). The
+`Client` above works unchanged:
+
+```rust
+use canbus_doip::{Config, Connection, discover};
+
+for vehicle in discover()? {
+    println!("{} at {}", vehicle.announcement.vin(), vehicle.host);
+}
+let connection = Connection::open("169.254.10.20:13400", Config::default())?;
+let engine = Client::new(connection.target(0x1001)?);
+```
+
+## Measuring and calibrating
+
+`rust-can-xcp` reads and writes the memory of a running control unit, and measures at its pace.
+`rust-can-a2l` finds the variables by name, and gives their values in their units:
+
+```rust
+use canbus_a2l::{A2l, Values};
+use canbus_xcp::{Can, DaqConfig, Xcp};
+
+let a2l = A2l::open("engine.a2l")?;
+let mut ecu = Xcp::connect(Can::new(bus, a2l.xcp_on_can()?)?)?;
+a2l.write_to(&mut ecu, "IdleTarget", &Values::new([850.0]))?;
+let mut daq = ecu.measure(&a2l.signals(&["EngineSpeed"], 1)?, &DaqConfig::default())?;
+let speeds = a2l.column(&daq.record(Duration::from_secs(10))?, "EngineSpeed", false)?;
+```
+
 ## OBD-II, and diagnostics before UDS
 
 With the feature `obd`, `rust-can-uds` asks any car for what the law requires, on CAN and through
@@ -181,8 +216,8 @@ for msg in canbus_io::read("drive.blf")? {
 
 ## J1939
 
-`rust-can-j1939` claims an address, and sends and receives messages of up to 1785 bytes. A
-thread answers the other nodes:
+`rust-can-j1939` claims an address, and sends and receives messages of up to 1785 bytes, or
+117 MB with the extended transport protocol. A thread answers the other nodes:
 
 ```rust
 use canbus_j1939::{Config, J1939, J1939Message, Name, Pgn};
@@ -240,7 +275,11 @@ while let Some(msg) = bus.recv(None)? {
 ```
 
 `canbus::open` opens the same channels as a CAN bus, with LIN shown as CAN frames as Linux's
-`sllin` driver does. BLF files can hold LIN messages too.
+`sllin` driver does. BLF, ASC, MF4 and pcap files can hold LIN messages too.
+
+`Ldf` of `rust-can-db` reads a network's description, with its signals and schedules. The feature
+`lin` of `rust-can-uds` has LIN's transport protocol, for UDS on LIN nodes, and assigns their
+addresses and identifiers.
 
 ## ELM327, K-Line, J1850 and J1708
 
@@ -266,7 +305,7 @@ libdbus, or a C compiler with `ble_vendored`.
 ## CAN XL
 
 SocketCAN sends and receives CAN XL frames on interfaces that have it, with Linux 6.2 or
-newer. The virtual bus has them too, and candump's log files.
+newer. The virtual bus has them too, and the log formats candump, BLF, TRC 3.0, pcap and pcapng.
 
 ## Python
 
@@ -404,7 +443,7 @@ with a simulated library to test against.
 cargo test --workspace --all-features
 tools/test-vcan.sh        # SocketCAN, socketcand and ISO-TP; Linux with the vcan module
 tools/check-features.sh   # every feature builds alone
-tools/check_logs.py check # log files, against python-can (pip install python-can asammdf)
+tools/check_logs.py check # log files, against python-can (pip install python-can asammdf scapy)
 cd python && maturin develop && pytest    # the Python package; see its README
 ```
 
@@ -412,7 +451,8 @@ Some tests need another program, and are skipped without it. `CANBUS_TEST_PYTHON
 Python with python-can and msgpack, for `udp_multicast`, and with dbus-fast, for `ble://`.
 `CANBUS_TEST_CAN_SERVER` names one that can import CANExplorer's `can_server`, for
 `canexplorer_remote`. `CANEXPLORER_SOURCE` is the directory of CANExplorer, with its Python in
-`.venv`, to compare diagnostics and decoders.
+`.venv`, to compare diagnostics and decoders. With `CANBUS_TEST_PYTHON`, the protocols, databases
+and A2L files are also compared with other packages: `ci.yml` lists them.
 
 With two or more adapters on one cable, `CANBUS_TEST_RIG` checks that each hears the
 others:

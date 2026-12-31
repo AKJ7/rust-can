@@ -55,6 +55,18 @@ class MF4Reader(_Reader):
     _format = "mf4"
 
 
+class PcapReader(_Reader):
+    """Reads the CAN frames in pcap files, as of Wireshark and tcpdump. Not in python-can."""
+
+    _format = "pcap"
+
+
+class PcapNgReader(_Reader):
+    """Reads the CAN frames in pcapng files, as of Wireshark. Not in python-can."""
+
+    _format = "pcapng"
+
+
 class TRCReader(_Reader):
     """Reads PEAK's trace files."""
 
@@ -119,6 +131,18 @@ class MF4Writer(_Writer):
         """
         refuse_database(database)
         super().__init__(file, compression_level=compression_level, **kwargs)
+
+
+class PcapWriter(_Writer):
+    """Writes pcap files, for Wireshark and tcpdump. They have no channels. Not in python-can."""
+
+    _format = "pcap"
+
+
+class PcapNgWriter(_Writer):
+    """Writes pcapng files, for Wireshark. Not in python-can."""
+
+    _format = "pcapng"
 
 
 class TRCWriter(_Writer):

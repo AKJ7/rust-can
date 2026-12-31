@@ -40,6 +40,7 @@ Each is a feature, and a module of the same name:
 | `tp20` | TP 2.0, the VW group's transport protocol on CAN | of about 2000 to 2011 |
 | `kw1281` | KW1281, the VW group's protocol before KWP2000 | of about 1995 to 2005 |
 | `gmlan` | GMLAN diagnostics (GMW3110) | of GM, of about 2004 to 2016 |
+| `lin` | LIN's transport protocol (ISO 17987-2) under UDS, and the configuration of nodes | with LIN nodes |
 | `decode` | Decoders of all these and UDS, for traffic between others | |
 
 ```rust

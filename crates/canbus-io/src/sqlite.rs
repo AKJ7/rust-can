@@ -201,6 +201,21 @@ impl Reader {
         }
     }
 
+    /// Goes to the first row that is not earlier than this.
+    pub(crate) fn jump(&mut self, name: &str, time: Timestamp) -> Result<()> {
+        const FIRST: &str = "SELECT MIN(rowid) FROM messages WHERE ts >= ?";
+        #[allow(clippy::cast_precision_loss)] // which the format has
+        let seconds = time.as_nanos() as f64 / 1e9;
+        // The numbers are not exact.
+        let first = self
+            .connection
+            .query_row(FIRST, [seconds - 1e-5], |row| row.get::<_, Option<i64>>(0))
+            .map_err(|e| failed(name, "reading failed", e))?;
+        self.rows.clear();
+        self.last = first.map_or(i64::MAX, |first| first.saturating_sub(1));
+        Ok(())
+    }
+
     fn read_rows(&mut self) -> rusqlite::Result<()> {
         let mut statement = self.connection.prepare_cached(SELECT)?;
         let mut rows = statement.query(params![self.last, i64::try_from(BATCH).unwrap_or(1)])?;

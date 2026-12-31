@@ -1,10 +1,12 @@
-//! PEAK's trace files. Versions differ in their columns; 2.x files list theirs.
+//! PEAK's trace files, as its document "PEAK CAN TRC File Format" describes them. Versions
+//! differ in their columns; files from 2.0 on list theirs.
 
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
+use std::str::FromStr;
 
 use canbus_core::{
     Channel, DataFrame, Direction, Error, ErrorKind, FdFrame, Frame, Message, RemoteFrame,
-    Timestamp, TimestampSource, frame::dlc_to_len,
+    Timestamp, TimestampSource, XlFrame, frame::dlc_to_len,
 };
 use chrono::{DateTime, Utc};
 
@@ -18,19 +20,77 @@ const MICROS_PER_DAY: u64 = 86_400_000_000;
 /// 1 January 1970, in days since 30 December 1899, from which these files count.
 const UNIX_EPOCH: u32 = 25_569;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Version {
+/// A version of PEAK's TRC files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[non_exhaustive]
+pub enum TrcVersion {
+    /// 1.0: classic CAN, times in milliseconds, and no direction, channel or date.
     V1_0,
+    /// 1.1: adds the direction and the start time. Times have tenths of milliseconds.
     V1_1,
+    /// 1.2: adds the channel, and microseconds.
+    V1_2,
+    /// 1.3: like 1.2 for CAN.
     V1_3,
-    V2,
+    /// 2.0: adds CAN FD, but has no channel.
+    V2_0,
+    /// 2.1: has the channel again.
+    #[default]
+    V2_1,
+    /// 3.0: adds CAN XL.
+    V3_0,
+}
+
+impl TrcVersion {
+    const ALL: [Self; 7] = [
+        Self::V1_0,
+        Self::V1_1,
+        Self::V1_2,
+        Self::V1_3,
+        Self::V2_0,
+        Self::V2_1,
+        Self::V3_0,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::V1_0 => "1.0",
+            Self::V1_1 => "1.1",
+            Self::V1_2 => "1.2",
+            Self::V1_3 => "1.3",
+            Self::V2_0 => "2.0",
+            Self::V2_1 => "2.1",
+            Self::V3_0 => "3.0",
+        }
+    }
+}
+
+impl fmt::Display for TrcVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for TrcVersion {
+    type Err = Error;
+
+    /// Reads `2.1`, say.
+    fn from_str(text: &str) -> Result<Self, Error> {
+        let version = Self::ALL.into_iter().find(|v| v.name() == text);
+        version.ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("there is no TRC version {text}, only 1.0 to 1.3, 2.0, 2.1 and 3.0"),
+            )
+        })
+    }
 }
 
 pub(crate) struct Reader {
-    version: Version,
+    version: TrcVersion,
     /// In nanoseconds since the Unix epoch.
     start: u64,
-    /// The letters of the columns in a 2.x file.
+    /// The letters of the columns in a file from 2.0 on.
     columns: Vec<String>,
 }
 
@@ -38,7 +98,7 @@ impl Default for Reader {
     fn default() -> Self {
         Self {
             // The only one that doesn't say its version.
-            version: Version::V1_0,
+            version: TrcVersion::V1_0,
             start: 0,
             columns: Vec::new(),
         }
@@ -56,11 +116,15 @@ impl Decoder for Reader {
         }
         let tokens: Vec<&str> = line.split_whitespace().collect();
         match self.version {
-            Version::V1_0 => self.message_v1(&tokens, 2, None, None),
-            Version::V1_1 => self.message_v1(&tokens, 3, None, Some(2)),
-            Version::V1_3 => self.message_v1(&tokens, 4, Some(2), Some(3)),
-            Version::V2 => self.message_v2(&tokens),
+            TrcVersion::V1_0 => self.message_v1(&tokens, 2, None, None),
+            TrcVersion::V1_1 => self.message_v1(&tokens, 3, None, Some(2)),
+            TrcVersion::V1_2 | TrcVersion::V1_3 => self.message_v1(&tokens, 4, Some(2), Some(3)),
+            TrcVersion::V2_0 | TrcVersion::V2_1 | TrcVersion::V3_0 => self.message_v2(&tokens),
         }
+    }
+
+    fn can_jump(&self) -> bool {
+        true
     }
 
     fn start(&self) -> u64 {
@@ -76,18 +140,12 @@ impl Reader {
         let value = value.trim();
         match key.trim() {
             "$FILEVERSION" => {
-                self.version = match value {
-                    "1.0" => Version::V1_0,
-                    "1.1" => Version::V1_1,
-                    "1.3" => Version::V1_3,
-                    "2.0" | "2.1" => Version::V2,
-                    _ => {
-                        return Err(fatal(
-                            ErrorKind::Unsupported,
-                            format!("TRC version {value} can't be read"),
-                        ));
-                    }
-                };
+                self.version = value.parse().map_err(|_| {
+                    fatal(
+                        ErrorKind::Unsupported,
+                        format!("TRC version {value} can't be read"),
+                    )
+                })?;
             }
             "$STARTTIME" => {
                 self.start = parse_days(value).ok_or("its start time is malformed")?;
@@ -123,7 +181,8 @@ impl Reader {
             },
         };
         // 1.3 has a reserved column after the identifier.
-        let dlc = if bus.is_some() { id + 2 } else { id + 1 };
+        let reserved = self.version == TrcVersion::V1_3;
+        let dlc = if reserved { id + 2 } else { id + 1 };
         let id = get(id)?;
         if id == "FFFFFFFF" {
             // The state of the bus.
@@ -139,7 +198,7 @@ impl Reader {
         };
         let msg = Message::new(frame, self.time(get(1)?)?).with_direction(direction);
         let bus = bus.map(get).transpose()?;
-        Ok(Some(with_bus(msg, bus)?))
+        Ok(Some(with_bus(msg, bus)?.into()))
     }
 
     fn message_v2(&self, tokens: &[&str]) -> Line {
@@ -154,9 +213,15 @@ impl Reader {
         let need = |letter: &str| get(letter).ok_or("it lacks a column");
 
         let kind = need("T")?;
-        if !matches!(kind, "DT" | "FD" | "FB" | "FE" | "BI" | "RR") {
+        if !matches!(kind, "DT" | "FD" | "FB" | "FE" | "BI" | "RR" | "XL") {
             // Errors, states and events.
             return Ok(None);
+        }
+        let direction = get("d").and_then(parse_direction).unwrap_or_default();
+        if kind == "XL" {
+            let frame = self.xl_frame(tokens)?;
+            let msg = Message::new(frame.into(), self.time(need("O")?)?).with_direction(direction);
+            return Ok(Some(with_bus(msg, get("B"))?.into()));
         }
         let id = parse_id(need("I")?)?;
         // Either the length or the DLC.
@@ -173,13 +238,44 @@ impl Reader {
             "RR" => RemoteFrame::new(id, dlc.min(8))?.into(),
             "DT" => DataFrame::new(id, &data(bytes, len.min(8), 16)?)?.into(),
             _ => FdFrame::new(id, &data(bytes, len, 16)?)?
-                .with_brs(matches!(kind, "FB" | "FE"))
+                .with_brs(matches!(kind, "FB" | "BI"))
                 .with_esi(matches!(kind, "FE" | "BI"))
                 .into(),
         };
-        let direction = get("d").and_then(parse_direction).unwrap_or_default();
         let msg = Message::new(frame, self.time(need("O")?)?).with_direction(direction);
-        Ok(Some(with_bus(msg, get("B"))?))
+        Ok(Some(with_bus(msg, get("B"))?.into()))
+    }
+}
+
+impl Reader {
+    /// Columns for what the frame has besides its data can be left out, or be `-`.
+    fn xl_frame(&self, tokens: &[&str]) -> Result<XlFrame, LineError> {
+        let position = |letter: &str| self.columns.iter().position(|c| c == letter);
+        let get = |letter: &str| position(letter).and_then(|i| tokens.get(i).copied());
+        let field = |letter: &str| match get(letter) {
+            None | Some("-") => Ok(0),
+            Some(text) => number(text, 16).ok_or("a field of CAN XL is malformed"),
+        };
+        let byte = |letter: &str| {
+            field(letter)
+                .and_then(|n| u8::try_from(n).map_err(|_| "a field of CAN XL is malformed"))
+        };
+        let len = |text: &str| number(text, 10).ok_or("its length is malformed");
+        let len = match (get("l"), get("L")) {
+            (Some(text), _) => len(text)?,
+            // The DLC of CAN XL is one less than the length.
+            (None, Some(text)) => len(text)?.saturating_add(1),
+            (None, None) => return Err("it lacks a column".into()),
+        };
+        let bytes = position("D").and_then(|i| tokens.get(i..));
+        let bytes = data(bytes.unwrap_or_default(), len as usize, 16)?;
+        let priority = u16::try_from(field("I")?).unwrap_or(u16::MAX);
+        Ok(XlFrame::new(priority, &bytes)?
+            .with_vcid(byte("V")?)
+            .with_sdt(byte("S")?)
+            .with_af(field("A")?)
+            .with_rrs(field("r")? != 0)
+            .with_sec(field("s")? != 0))
     }
 }
 
@@ -265,71 +361,193 @@ impl Writer {
     }
 }
 
+const LINE: &str =
+    "-------------------------------------------------------------------------------";
+/// What the header says about the columns, by version.
+const COLUMNS_1_0: &str = "   Message Number, Time Offset (ms), ID (hex), Data Length Code, Data";
+const COLUMNS_1_1: &str =
+    "   Message Number, Time Offset (ms), Type, ID (hex), Data Length Code, Data";
+const COLUMNS_1_2: &str =
+    "   Message Number, Time Offset (ms), Bus, Type, ID (hex), Data Length Code, Data";
+const COLUMNS_1_3: &str =
+    "   Message Number, Time Offset (ms), Bus, Type, ID (hex), Reserved, Data Length Code, Data";
+const COLUMNS_2_0: &str = "   Message   Time    Type ID     Rx/Tx
+   Number    Offset  |    [hex]  |  Data Length
+   |         [ms]    |    |      |  |    Data [hex] ...
+   |         |       |    |      |  |    |
+---+-- ------+------ +- --+----- +- +--- +- -- -- -- -- -- -- --";
+const COLUMNS_2_1: &str = "   Message   Time    Type    ID     Rx/Tx
+   Number    Offset  |  Bus  [hex]  |  Reserved
+   |         [ms]    |  |    |      |  |  Data Length Code
+   |         |       |  |    |      |  |  |    Data [hex] ...
+   |         |       |  |    |      |  |  |    |
+---+-- ------+------ +- +- --+----- +- +- +--- +- -- -- -- -- -- -- --";
+const COLUMNS_3_0: &str =
+    "   Index     Time    Type    CAN-ID/      VCID  AF       RRS    Data [hex] ...
+   |         Offset  |  Bus  PID    Rx/Tx |  SDT |        | SEC |
+   |         [ms]    |  |    [hex]  |  Res|  |   |        | | DLC
+   |         |       |  |    |      |  |  |  |   |        | | |    |
+---+-- ------+------ +- +- --+----- +- +- +- +- --+----- + + +--- +- -- -- -- -- -- -- --";
+
 impl Encoder for Writer {
     fn header(&mut self, out: &mut String, start: Option<u64>) {
-        const LINE: &str =
-            "-------------------------------------------------------------------------------";
+        let version = self.options.trc_version;
         self.start = micros(start.unwrap_or_else(|| Timestamp::now().as_nanos()));
         let start = i64::try_from(self.start)
             .ok()
             .and_then(DateTime::<Utc>::from_timestamp_micros)
             .unwrap_or_default();
-        for line in [
-            "$FILEVERSION=2.1",
-            &format!("$STARTTIME={}", format_days(self.start)),
-            "$COLUMNS=N,O,T,B,I,d,R,L,D",
-            "",
-            &format!("   Start time: {}", start.format("%Y-%m-%d %H:%M:%S%.6f")),
-            "   Generated by rust-can",
-            LINE,
-            "   Bus   Name            Connection               Protocol",
-            "   N/A   N/A             N/A                      N/A",
-            LINE,
-            "   Message   Time    Type    ID     Rx/Tx",
-            "   Number    Offset  |  Bus  [hex]  |  Reserved",
-            "   |         [ms]    |  |    |      |  |  Data Length Code",
-            "   |         |       |  |    |      |  |  |    Data [hex] ...",
-            "   |         |       |  |    |      |  |  |    |",
-            "---+-- ------+------ +- +- --+----- +- +- +--- +- -- -- -- -- -- -- --",
-        ] {
-            let _ = write!(out, ";{line}\r\n");
+        let mut put = |text: &str| {
+            for line in text.split('\n') {
+                let _ = write!(out, ";{line}\r\n");
+            }
+        };
+        // Those of 1.0 have no such lines.
+        if version > TrcVersion::V1_0 {
+            put(&format!("$FILEVERSION={version}"));
+            put(&format!("$STARTTIME={}", format_days(self.start)));
         }
+        let (letters, columns) = match version {
+            TrcVersion::V1_0 => (None, COLUMNS_1_0),
+            TrcVersion::V1_1 => (None, COLUMNS_1_1),
+            TrcVersion::V1_2 => (None, COLUMNS_1_2),
+            TrcVersion::V1_3 => (None, COLUMNS_1_3),
+            TrcVersion::V2_0 => (Some("N,O,T,I,d,l,D"), COLUMNS_2_0),
+            TrcVersion::V2_1 => (Some("N,O,T,B,I,d,R,L,D"), COLUMNS_2_1),
+            TrcVersion::V3_0 => (Some("N,O,T,B,I,d,R,V,S,A,r,s,L,D"), COLUMNS_3_0),
+        };
+        if let Some(letters) = letters {
+            put(&format!("$COLUMNS={letters}"));
+        }
+        put("");
+        let start = start.format("%Y-%m-%d %H:%M:%S%.6f");
+        put(&format!("   Start time: {start}"));
+        put("   Generated by rust-can");
+        put(LINE);
+        if version >= TrcVersion::V2_1 {
+            put("   Bus   Name            Connection               Protocol");
+            put("   N/A   N/A             N/A                      N/A");
+            put(LINE);
+        }
+        put(columns);
     }
 
     fn message(&mut self, out: &mut String, msg: &Message) -> Result<(), &'static str> {
+        let version = self.options.trc_version;
+        // Clocks of several buses may disagree a little about which was first.
+        let time = micros(msg.timestamp.as_nanos()).saturating_sub(self.start);
+        let line = if version < TrcVersion::V2_0 {
+            self.line_v1(msg, time)?
+        } else {
+            self.line_v2(msg, time)?
+        };
+        self.messages += 1;
+        out.push_str(line.trim_end());
+        out.push_str("\r\n");
+        Ok(())
+    }
+}
+
+impl Writer {
+    fn line_v1(&self, msg: &Message, time: u64) -> Result<String, &'static str> {
+        let version = self.options.trc_version;
+        let data = match &msg.frame {
+            Frame::Data(f) => hex(f.data(), " "),
+            Frame::Remote(_) => "RTR".to_owned(),
+            Frame::Error(_) => return Err("error frames in TRC files are not supported"),
+            _ => return Err("TRC files before 2.0 can only hold classic CAN frames"),
+        };
+        let time = match version {
+            TrcVersion::V1_0 => (time / 1000).to_string(),
+            TrcVersion::V1_1 => format!("{}.{}", time / 1000, time % 1000 / 100),
+            _ => format!("{}.{:03}", time / 1000, time % 1000),
+        };
+        let bus = self.options.number(msg.channel.as_ref());
+        let direction = direction(msg.direction);
+        let middle = match version {
+            TrcVersion::V1_0 => String::new(),
+            TrcVersion::V1_1 => format!("{direction:<5} "),
+            _ => format!("{bus:>2} {direction:<5} "),
+        };
+        let reserved = if version == TrcVersion::V1_3 {
+            "- "
+        } else {
+            ""
+        };
+        let (raw, extended) = raw_id(&msg.frame);
+        let id = format_id(raw, extended, version);
+        let dlc = msg.frame.dlc().unwrap_or(0);
+        let number = self.messages + 1;
+        Ok(format!(
+            "{number:>6}) {time:>13} {middle}{id:>8} {reserved}{dlc} {data}"
+        ))
+    }
+
+    fn line_v2(&self, msg: &Message, time: u64) -> Result<String, &'static str> {
+        let version = self.options.trc_version;
+        let mut dlc = u32::from(msg.frame.dlc().unwrap_or(0));
+        let mut xl = "- - -        - -".to_owned();
         let kind = match &msg.frame {
             Frame::Data(_) => "DT",
             Frame::Remote(_) => "RR",
             Frame::Fd(f) => match (f.brs(), f.esi()) {
                 (false, false) => "FD",
                 (true, false) => "FB",
-                (true, true) => "FE",
-                (false, true) => "BI",
+                (false, true) => "FE",
+                (true, true) => "BI",
             },
             Frame::Error(_) => return Err("error frames in TRC files are not supported"),
-            _ => return Err("TRC files can't hold CAN XL frames"),
+            Frame::Xl(f) if version == TrcVersion::V3_0 => {
+                dlc = u32::try_from(f.data().len()).unwrap_or(0).saturating_sub(1);
+                xl = format!(
+                    "{:02X} {:02X} {:08X} {} {}",
+                    f.vcid(),
+                    f.sdt(),
+                    f.af(),
+                    u8::from(f.rrs()),
+                    u8::from(f.sec())
+                );
+                "XL"
+            }
+            _ => return Err("TRC files before 3.0 can't hold CAN XL frames"),
         };
-        self.messages += 1;
-        // Clocks of several buses may disagree a little about which was first.
-        let time = micros(msg.timestamp.as_nanos()).saturating_sub(self.start);
-        let (raw, extended) = raw_id(&msg.frame);
-        let id = if extended {
-            format!("{raw:08X}")
-        } else {
-            format!("{raw:04X}")
-        };
-        let line = format!(
-            "{:>7} {:>13} {kind} {:>2} {id:>8} {} -  {:<4} {}",
-            self.messages,
+        let (mut raw, extended) = raw_id(&msg.frame);
+        if let Frame::Xl(f) = &msg.frame {
+            raw = f.priority().into();
+        }
+        let id = format_id(raw, extended, version);
+        let start = format!(
+            "{:>7} {:>13} {kind}",
+            self.messages + 1,
             format!("{}.{:03}", time / 1000, time % 1000),
-            self.options.number(msg.channel.as_ref()),
-            direction(msg),
-            msg.frame.dlc().unwrap_or(0),
-            hex(msg.frame.data(), " "),
         );
-        out.push_str(line.trim_end());
-        out.push_str("\r\n");
-        Ok(())
+        let bus = self.options.number(msg.channel.as_ref());
+        let direction = direction(msg.direction);
+        let data = hex(msg.frame.data(), " ");
+        Ok(match version {
+            TrcVersion::V2_0 => {
+                // It has the length instead of the DLC.
+                let len = match &msg.frame {
+                    Frame::Remote(f) => usize::from(f.dlc()),
+                    frame => frame.data().len(),
+                };
+                format!("{start} {id:>8} {direction} {len:<4} {data}")
+            }
+            TrcVersion::V3_0 => {
+                format!("{start} {bus:>2} {id:>8} {direction} -  {xl} {dlc:<4} {data}")
+            }
+            _ => format!("{start} {bus:>2} {id:>8} {direction} -  {dlc:<4} {data}"),
+        })
+    }
+}
+
+fn format_id(raw: u32, extended: bool, version: TrcVersion) -> String {
+    if extended {
+        format!("{raw:08X}")
+    } else if version >= TrcVersion::V3_0 {
+        format!("{raw:03X}")
+    } else {
+        format!("{raw:04X}")
     }
 }
 

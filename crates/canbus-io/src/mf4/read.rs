@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{self, Read, Seek, SeekFrom};
 
+use canbus_core::lin::{Checksum, LinError, LinErrorKind, LinEvent, LinFrame, LinId, LinMessage};
 use canbus_core::{
     DataFrame, Direction, Error, ErrorClass, ErrorFrame, ErrorKind, FdFrame, Frame, Message,
     ProtocolViolation, RemoteFrame, Result, Timestamp, TimestampSource, frame::dlc_to_len,
@@ -14,6 +15,7 @@ use super::{
     BIG_ENDIAN, BUS_EVENT, DEFLATE, FINISHED, FLOAT, FLOAT_BIG_ENDIAN, HEADER_SIZE, ID_SIZE, Kind,
     LENGTH_MISSING, LOCAL_TIME, MASTER, TRANSPOSED, UNFINISHED, VARIABLE, VARIABLE_LENGTH,
 };
+use crate::Entry;
 use crate::reader::failed;
 use crate::text::{LineError, make_id};
 
@@ -408,6 +410,7 @@ struct DataGroup {
     left: Option<u64>,
     /// Messages that wait for their data: the channel group and position that has it.
     waiting: VecDeque<(Waiting, Option<(usize, u64)>)>,
+    jumped: bool,
 }
 
 /// A message without its data.
@@ -423,6 +426,8 @@ struct Waiting {
     dlc: Option<u8>,
     size: Option<usize>,
     error: u64,
+    checksum: Option<u8>,
+    checksum_type: Option<u64>,
     channel: Option<u32>,
     direction: Direction,
     data: Vec<u8>,
@@ -434,7 +439,7 @@ pub(crate) struct Reader {
     start: u64,
     groups: Vec<DataGroup>,
     /// The next message of each group. Files have them ordered by time only within a group.
-    next: Vec<Option<Message>>,
+    next: Vec<Option<Entry>>,
     damaged: u64,
 }
 
@@ -468,10 +473,10 @@ impl Reader {
     }
 
     /// The earliest message that was not returned yet.
-    pub(crate) fn next_message(&mut self) -> Result<Option<Message>> {
+    pub(crate) fn next_entry(&mut self) -> Result<Option<Entry>> {
         let times = self.next.iter().enumerate();
         let earliest = times
-            .filter_map(|(number, msg)| Some((msg.as_ref()?.timestamp.as_nanos(), number)))
+            .filter_map(|(number, msg)| Some((msg.as_ref()?.timestamp().as_nanos(), number)))
             .min();
         let Some((_, number)) = earliest else {
             return Ok(None);
@@ -480,7 +485,22 @@ impl Reader {
         Ok(std::mem::replace(&mut self.next[number], following))
     }
 
-    fn read_group(&mut self, number: usize) -> Result<Option<Message>> {
+    /// Goes to the last records before this time, where that is possible without reading what
+    /// is before them.
+    pub(crate) fn jump(&mut self, target: u64) -> Result<()> {
+        for number in 0..self.groups.len() {
+            self.groups[number]
+                .jump(&mut self.source, self.start, target)
+                .map_err(|e| failed(&self.name, "reading failed", e))?;
+            // `None` stays if the group has ended.
+            if self.groups[number].jumped {
+                self.next[number] = self.read_group(number)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_group(&mut self, number: usize) -> Result<Option<Entry>> {
         let group = &mut self.groups[number];
         loop {
             let next = group
@@ -576,6 +596,7 @@ impl Reader {
                 groups: groups.into_iter().map(|(group, _)| group).collect(),
                 left,
                 waiting: VecDeque::new(),
+                jumped: false,
             });
         }
         if missing.is_some_and(|m| m & LENGTH_MISSING != 0) {
@@ -792,12 +813,78 @@ fn start_time(header: &[u8]) -> u64 {
 }
 
 enum Next {
-    Message(Message),
+    Message(Entry),
     Damaged(String),
     End,
 }
 
 impl DataGroup {
+    /// The size of its records with their identifiers, if it is the same for all.
+    fn stride(&self) -> Option<usize> {
+        let first = self.groups.first()?.size;
+        let same = |g: &Group| g.size == first && !matches!(g.content, Content::Variable { .. });
+        let stride = self.id_size + first;
+        (stride > 0 && self.groups.iter().all(same)).then_some(stride)
+    }
+
+    /// Goes to the last record before this time, if records can be passed over.
+    fn jump(&mut self, source: &mut Source, start: u64, target: u64) -> io::Result<()> {
+        /// How many records of other kinds, which have no time here, are read in a row.
+        const TRIES: u64 = 1000;
+        self.jumped = false;
+        let Some(stride) = self.stride() else {
+            return Ok(());
+        };
+        let stride = stride as u64;
+        let total = self.left.map(|left| left + self.at / stride);
+        let there = self.data.size / stride;
+        let (mut low, mut high) = (0, total.unwrap_or(there).min(there));
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            let mut time = None;
+            for number in (middle..high).take(usize::try_from(TRIES).unwrap_or(1)) {
+                time = self.time_at(source, number * stride, start)?;
+                if time.is_some() {
+                    break;
+                }
+            }
+            match time {
+                Some(time) if time < target => low = middle,
+                // Later, or only others follow, or something is damaged.
+                _ => high = middle,
+            }
+        }
+        if low > 0 {
+            self.at = low * stride;
+            self.left = total.map(|total| total.saturating_sub(low));
+            self.waiting.clear();
+            self.jumped = true;
+        }
+        Ok(())
+    }
+
+    /// The time of the record at this position. `None` if it holds no frame.
+    fn time_at(&mut self, source: &mut Source, at: u64, start: u64) -> io::Result<Option<u64>> {
+        let Some(id) = self.data.get(source, at, self.id_size)?.map(unsigned) else {
+            return Ok(None);
+        };
+        let group = if self.id_size == 0 {
+            self.groups.first()
+        } else {
+            self.groups.iter().find(|g| g.id == id)
+        };
+        let Some(Group {
+            size,
+            content: Content::Frames(layout),
+            ..
+        }) = group
+        else {
+            return Ok(None);
+        };
+        let record = self.data.get(source, at + self.id_size as u64, *size)?;
+        Ok(record.and_then(|record| layout.time(record, start)))
+    }
+
     fn next_message(&mut self, source: &mut Source, start: u64) -> io::Result<Next> {
         loop {
             if let Some(next) = self.waited(false) {
@@ -928,13 +1015,19 @@ impl DataGroup {
 }
 
 impl Layout {
-    fn message(&self, record: &[u8], start: u64) -> Option<Waiting> {
-        let number = |name: &str| self.fields.get(name).and_then(|f| f.number(record));
-        let flag = |name: &str| number(name).is_some_and(|n| n != 0);
+    /// In nanoseconds since the Unix epoch.
+    fn time(&self, record: &[u8], start: u64) -> Option<u64> {
         let seconds = self.time.float(record)? * self.factor + self.offset;
         let nanos = (seconds * 1e9).round();
         #[allow(clippy::cast_possible_truncation)] // checked
         let nanos = (nanos.abs() < 9e18).then_some(nanos as i64)?;
+        Some(start.saturating_add_signed(nanos))
+    }
+
+    fn message(&self, record: &[u8], start: u64) -> Option<Waiting> {
+        let number = |name: &str| self.fields.get(name).and_then(|f| f.number(record));
+        let flag = |name: &str| number(name).is_some_and(|n| n != 0);
+        let time = self.time(record, start)?;
         let raw = u32::try_from(number("ID").unwrap_or(0)).unwrap_or(0);
         let id = raw & 0x1FFF_FFFF;
         let kind = if self.kind == Kind::Data && flag("RTR") {
@@ -944,10 +1037,7 @@ impl Layout {
         };
         Some(Waiting {
             kind,
-            time: Timestamp::from_nanos(
-                start.saturating_add_signed(nanos),
-                TimestampSource::Unknown,
-            ),
+            time: Timestamp::from_nanos(time, TimestampSource::Unknown),
             id,
             extended: match number("IDE") {
                 Some(ide) => ide != 0,
@@ -957,7 +1047,12 @@ impl Layout {
             brs: flag("BRS"),
             esi: flag("ESI"),
             dlc: number("DLC").and_then(|n| u8::try_from(n).ok()),
-            size: number("DataLength").and_then(|n| usize::try_from(n).ok()),
+            size: (self.kind.is_lin().then_some("ReceivedDataByteCount"))
+                .and_then(number)
+                .or_else(|| number("DataLength"))
+                .and_then(|n| usize::try_from(n).ok()),
+            checksum: number("Checksum").and_then(|n| u8::try_from(n).ok()),
+            checksum_type: number("ChecksumModel"),
             error: number("ErrorType").unwrap_or(0),
             channel: number("BusChannel").and_then(|n| u32::try_from(n).ok()),
             direction: if flag("Dir") {
@@ -971,7 +1066,10 @@ impl Layout {
 }
 
 impl Waiting {
-    fn build(self) -> std::result::Result<Message, LineError> {
+    fn build(self) -> std::result::Result<Entry, LineError> {
+        if self.kind.is_lin() {
+            return self.build_lin();
+        }
         let from_dlc = || {
             let dlc = self.dlc?;
             if self.fd {
@@ -1010,12 +1108,43 @@ impl Waiting {
                 let frame = FdFrame::new(make_id(self.id, self.extended)?, data)?;
                 frame.with_brs(self.brs).with_esi(self.esi).into()
             }
-            Kind::Data => DataFrame::new(make_id(self.id, self.extended)?, data)?.into(),
+            _ => DataFrame::new(make_id(self.id, self.extended)?, data)?.into(),
         };
         let mut msg = Message::new(frame, self.time).with_direction(self.direction);
         if let Some(channel) = self.channel {
             msg = msg.with_channel(channel);
         }
-        Ok(msg)
+        Ok(msg.into())
+    }
+
+    fn build_lin(self) -> std::result::Result<Entry, LineError> {
+        #[allow(clippy::cast_possible_truncation)] // it has 6 bits
+        let id = LinId::from_low_bits(self.id as u8);
+        let data = &self.data[..self.size.unwrap_or(8).min(self.data.len())];
+        let error = |kind| LinError::new(kind).with_id(id).with_data(data);
+        let event: LinEvent = match self.kind {
+            Kind::LinNoResponse => LinEvent::NoResponse(id),
+            Kind::LinChecksumError => error(LinErrorKind::Checksum).into(),
+            Kind::LinReceiveError => error(LinErrorKind::Other(None)).into(),
+            Kind::LinSyncError => LinError::new(LinErrorKind::Sync).into(),
+            Kind::LinWakeUp => LinEvent::WakeUp,
+            _ => {
+                let fits = |c: &Checksum| Some(c.compute(id, data)) == self.checksum;
+                let checksum = match self.checksum_type {
+                    Some(0) => Checksum::Classic,
+                    Some(1) => Checksum::Enhanced,
+                    _ => [Checksum::Classic, Checksum::Enhanced]
+                        .into_iter()
+                        .find(fits)
+                        .unwrap_or_default(),
+                };
+                LinFrame::new(id, data)?.with_checksum(checksum).into()
+            }
+        };
+        let mut msg = LinMessage::new(event, self.time).with_direction(self.direction);
+        if let Some(channel) = self.channel {
+            msg = msg.with_channel(channel);
+        }
+        Ok(msg.into())
     }
 }

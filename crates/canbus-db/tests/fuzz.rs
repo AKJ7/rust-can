@@ -10,13 +10,14 @@ use canbus_db::{
 use proptest::prelude::*;
 use proptest::sample::Index;
 
-const FILES: [&str; 6] = [
+const FILES: [&str; 7] = [
     "vehicle.dbc",
     "network.kcd",
     "symbols.sym",
     "busmaster.dbf",
     "system4.arxml",
     "system3.arxml",
+    "network.ldf",
 ];
 
 #[derive(Debug, Clone)]

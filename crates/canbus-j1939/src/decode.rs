@@ -1,5 +1,6 @@
 //! [`J1939Decoder`]: J1939 between others.
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -9,38 +10,42 @@ use canbus_core::decoder::{
 };
 use canbus_core::{Channel, Frame, Message};
 
-use crate::transport::{Control, MAX_LEN, PACKET_LEN, packet_count};
-use crate::{GLOBAL_ADDRESS, J1939Id, Name, Pgn};
+use crate::fast::{self, Step};
+use crate::transport::{Control, Kind};
+use crate::{DiagnosticMessage, GLOBAL_ADDRESS, J1939Id, Name, Pgn, fd};
 
 const NAME: &str = "J1939";
-/// Active and earlier fault codes: DM1 and DM2.
-const FAULT_CODES: [u32; 2] = [0xFECA, 0xFECB];
 /// Software, component and vehicle identification.
 const TEXTS: [u32; 3] = [0xFEDA, 0xFEEB, 0xFEEC];
-/// Of the fault codes in one message, the ones that are described.
-const MAX_FAULTS: usize = 20;
 
-/// The channel, the sender and the receiver.
-type Key = (Option<Channel>, u8, u8);
+/// The channel, the sender, the receiver, the protocol and its session.
+type Key = (Option<Channel>, u8, u8, Kind, u8);
+/// The channel, the sender, the receiver and the parameter group.
+type FastKey = (Option<Channel>, u8, u8, Pgn);
+/// Finds the name of a parameter group.
+type Names = fn(Pgn) -> Option<&'static str>;
 
 #[derive(Debug)]
 struct Unfinished {
     pgn: Pgn,
     len: usize,
-    packets: u8,
+    packets: u32,
     /// The number of the next packet.
-    next: u8,
+    next: u32,
+    /// Where the extended protocol counts from.
+    offset: u32,
 }
 
 /// Decodes J1939 between others: identifiers, requests, address claims, fault codes (DM1 and
-/// DM2), and the transport protocol, whose messages it puts together.
+/// DM2), several parameter groups in a CAN FD frame, and the transport protocols, whose messages
+/// it puts together: the one for up to 1785 bytes, the extended one, and that of J1939-22.
 ///
 /// Every frame with an extended identifier could be J1939, so the [`Confidence`] is low where
 /// only the identifier speaks for it.
 ///
 /// Ported from `CANExplorer`, with these differences: a packet that is missing doesn't end a
-/// transfer to a single node, as the receiver can ask for it again, and memory is limited. The
-/// extended transport protocol and J1939-22 are not decoded.
+/// transfer to a single node, as the receiver can ask for it again, and memory is limited:
+/// with the default [`Limits`], messages of more than 1 MiB are not put together.
 ///
 /// ```
 /// use canbus_core::{DataFrame, Decoder as _, Message, Timestamp, id};
@@ -58,6 +63,9 @@ struct Unfinished {
 #[derive(Debug)]
 pub struct J1939Decoder {
     transfers: Transfers<Key, Unfinished>,
+    fast: Transfers<FastKey, Option<fast::Unfinished>>,
+    fast_packets: BTreeSet<Pgn>,
+    names: Names,
 }
 
 impl Default for J1939Decoder {
@@ -76,29 +84,55 @@ impl J1939Decoder {
     pub fn with_limits(limits: Limits) -> Self {
         Self {
             transfers: Transfers::new(limits),
+            fast: Transfers::new(limits),
+            fast_packets: BTreeSet::new(),
+            names: |_| None,
         }
+    }
+
+    /// Puts together fast packets with these parameter groups, as in NMEA 2000. The feature
+    /// `nmea2000` has a list.
+    #[must_use]
+    pub fn with_fast_packets(mut self, fast_packets: impl IntoIterator<Item = Pgn>) -> Self {
+        self.fast_packets.extend(fast_packets);
+        self
+    }
+
+    /// Finds the names of parameter groups with this, except for a few that the decoder knows.
+    /// The features `nmea2000` and `rvc` have such a function.
+    #[must_use]
+    pub fn with_names(mut self, names: fn(Pgn) -> Option<&'static str>) -> Self {
+        self.names = names;
+        self
     }
 
     /// How many messages are unfinished.
     pub fn unfinished(&self) -> usize {
-        self.transfers.len()
+        self.transfers.len() + self.fast.len()
     }
 
-    fn control(&mut self, channel: Option<&Channel>, id: J1939Id, data: &[u8]) -> Option<Content> {
-        let (control, pgn) = Control::decode(data)?;
+    fn control(
+        &mut self,
+        channel: Option<&Channel>,
+        id: J1939Id,
+        kind: Kind,
+        data: &[u8],
+    ) -> Option<Content> {
+        let (control, session, pgn) = Control::decode(kind, data)?;
         let to = id.destination().unwrap_or(GLOBAL_ADDRESS);
-        let key = (channel.cloned(), id.source(), to);
-        let reverse = || (channel.cloned(), to, id.source());
+        let key = (channel.cloned(), id.source(), to, kind, session);
+        let reverse = || (channel.cloned(), to, id.source(), kind, session);
         match control {
             Control::RequestToSend { len, packets, .. } | Control::Broadcast { len, packets } => {
-                let len = len.into();
+                let len = usize::try_from(len).unwrap_or(usize::MAX);
                 // Others are not what they say.
-                if (9..=MAX_LEN).contains(&len) && packets == packet_count(len) {
+                if kind.packet_count(len) == Some(packets) {
                     let transfer = Unfinished {
                         pgn,
                         len,
                         packets,
                         next: 1,
+                        offset: 0,
                     };
                     self.transfers.start(key, transfer);
                 } else {
@@ -111,11 +145,19 @@ impl J1939Decoder {
                     // It can only ask again for what was heard.
                     if packets > 0 && (1..transfer.next).contains(&next) {
                         transfer.next = next;
-                        let len = usize::from(next - 1) * PACKET_LEN;
+                        let whole = usize::try_from(next - 1).unwrap_or(usize::MAX);
+                        let len = whole.saturating_mul(kind.packet_len());
                         self.transfers.truncate(&key, len);
                     }
                 }
             }
+            Control::Offset { offset, .. } => {
+                if let Some((transfer, _)) = self.transfers.get(&key) {
+                    transfer.offset = offset;
+                }
+            }
+            // The receiver may still ask for some of it again.
+            Control::Finished { .. } => {}
             Control::EndOfMessage { .. } => {
                 self.transfers.remove(&reverse());
             }
@@ -132,30 +174,33 @@ impl J1939Decoder {
         &mut self,
         channel: Option<&Channel>,
         id: J1939Id,
+        kind: Kind,
         data: &[u8],
     ) -> Option<(Content, Option<Vec<u8>>)> {
-        let (&number, data) = data.split_first()?;
+        let (session, number, data) = kind.split_packet(data)?;
         let to = id.destination().unwrap_or(GLOBAL_ADDRESS);
-        let key = (channel.cloned(), id.source(), to);
-        let packet = |state| (Content::Packet { number, state }, None);
+        let key = (channel.cloned(), id.source(), to, kind, session);
+        let packet = |number, state| (Content::Packet { number, state }, None);
         let Some((transfer, received)) = self.transfers.get(&key) else {
-            return Some(packet(Progress::Unknown));
+            return Some(packet(number, Progress::Unknown));
         };
+        let number = number.saturating_add(transfer.offset);
         let (expected, packets, pgn, len) =
             (transfer.next, transfer.packets, transfer.pgn, transfer.len);
-        let missing = (len - received.len()).min(PACKET_LEN);
+        let missing = (len - received.len()).min(kind.packet_len());
         if number != expected || data.len() < missing {
             // Nobody can ask a broadcast for it again.
             if id.destination().is_none() {
                 self.transfers.remove(&key);
             }
-            return Some(packet(Progress::Lost { expected }));
+            return Some(packet(number, Progress::Lost { expected }));
         }
-        // At most 255 packets, and after the last one it is over.
-        transfer.next = number.saturating_add(1);
-        self.transfers.append(&key, &data[..missing]);
+        transfer.next = number + 1; // there are at most 2²⁴
+        if !self.transfers.append(&key, &data[..missing]) {
+            return Some(packet(number, Progress::GivenUp));
+        }
         if number < packets {
-            return Some(packet(Progress::Going { packets }));
+            return Some(packet(number, Progress::Going { packets }));
         }
         let message = self.transfers.remove(&key).map(|(_, data)| data);
         let content = Content::Complete {
@@ -166,6 +211,42 @@ impl J1939Decoder {
         };
         Some((content, message))
     }
+
+    /// The same for a frame of a fast packet.
+    fn fast(
+        &mut self,
+        channel: Option<&Channel>,
+        id: J1939Id,
+        data: &[u8],
+    ) -> Option<(Content, Option<Vec<u8>>)> {
+        let number = u32::from(data.first()? & 0x1F);
+        let to = id.destination().unwrap_or(GLOBAL_ADDRESS);
+        let key = (channel.cloned(), id.source(), to, id.pgn());
+        if number == 0 {
+            self.fast.start(key.clone(), None);
+        }
+        let mut unknown = None;
+        let state = self.fast.get(&key).map(|(state, _)| state);
+        let (step, lost) = fast::Unfinished::feed(state.unwrap_or(&mut unknown), data);
+        if step != Step::Going {
+            self.fast.remove(&key);
+        }
+        let state = match step {
+            Step::Going => Progress::Fast,
+            Step::Unknown if lost => Progress::OutOfOrder,
+            Step::Unknown => Progress::Unknown,
+            Step::Complete(message) => {
+                let content = Content::Complete {
+                    number,
+                    pgn: id.pgn(),
+                    len: message.len(),
+                    meaning: Meaning::of(id.pgn(), &message),
+                };
+                return Some((content, Some(message)));
+            }
+        };
+        Some((Content::Packet { number, state }, None))
+    }
 }
 
 impl Decoder for J1939Decoder {
@@ -174,29 +255,47 @@ impl Decoder for J1939Decoder {
     }
 
     fn feed(&mut self, msg: &Message) -> Option<Info> {
-        let Frame::Data(frame) = &msg.frame else {
-            return None;
+        let (raw, data, is_fd) = match &msg.frame {
+            Frame::Data(frame) => (frame.id(), frame.data(), false),
+            Frame::Fd(frame) => (frame.id(), frame.data(), true),
+            _ => return None,
         };
-        let id = J1939Id::from_id(frame.id())?;
-        let (channel, data) = (msg.channel.as_ref(), frame.data());
-        let mut message = None;
-        let content = match id.pgn() {
-            Pgn::TRANSPORT_CONTROL => self.control(channel, id, data),
-            Pgn::TRANSPORT_DATA => self.data(channel, id, data).map(|(content, whole)| {
-                message = whole;
-                content
-            }),
-            pgn => Some(Content::Group(Meaning::of(pgn, data))),
+        let id = J1939Id::from_id(raw)?;
+        let channel = msg.channel.as_ref();
+        let (content, message) = match Kind::of(id.pgn(), is_fd) {
+            Some((kind, false)) => (self.control(channel, id, kind, data), None),
+            Some((kind, true)) => self.data(channel, id, kind, data).unzip(),
+            None if is_fd && id.pgn() == Pgn::CONTAINER => {
+                let groups = fd::split(data).into_iter().map(|group| GroupInFrame {
+                    pgn: group.pgn,
+                    meaning: Meaning::of(group.pgn, &group.data),
+                    is_assured: group.assurance.is_some(),
+                });
+                let groups: Vec<_> = groups.collect();
+                (
+                    (!groups.is_empty()).then_some(Content::Groups(groups)),
+                    None,
+                )
+            }
+            None if self.fast_packets.contains(&id.pgn()) => self.fast(channel, id, data).unzip(),
+            None => (Some(Content::Group(Meaning::of(id.pgn(), data))), None),
         };
         let confidence = match &content {
             Some(
                 Content::Complete { .. }
                 | Content::Packet {
-                    state: Progress::Going { .. },
+                    state: Progress::Going { .. } | Progress::GivenUp,
                     ..
                 },
             ) => Confidence::High,
-            Some(Content::Control(..)) => Confidence::Medium,
+            Some(
+                Content::Control(..)
+                | Content::Groups(_)
+                | Content::Packet {
+                    state: Progress::Fast,
+                    ..
+                },
+            ) => Confidence::Medium,
             Some(Content::Group(meaning)) if !matches!(meaning, Meaning::Unknown(_)) => {
                 Confidence::Medium
             }
@@ -205,13 +304,15 @@ impl Decoder for J1939Decoder {
         // Data that breaks the rules of the transport protocol
         let content =
             content.unwrap_or_else(|| Content::Group(Meaning::Unknown(Preview::new(data))));
-        let mut info = Info::new(NAME, confidence, Text { id, content });
-        info.payload = message;
+        let names = self.names;
+        let mut info = Info::new(NAME, confidence, Text { id, content, names });
+        info.payload = message.flatten();
         Some(info)
     }
 
     fn reset(&mut self) {
         self.transfers.clear();
+        self.fast.clear();
     }
 }
 
@@ -219,20 +320,23 @@ impl Decoder for J1939Decoder {
 struct Text {
     id: J1939Id,
     content: Content,
+    names: Names,
 }
 
 #[derive(Debug)]
 enum Content {
     /// A parameter group in one frame.
     Group(Meaning),
+    /// Several in a CAN FD frame.
+    Groups(Vec<GroupInFrame>),
     Control(Control, Pgn),
     Packet {
-        number: u8,
+        number: u32,
         state: Progress,
     },
     /// With the last packet.
     Complete {
-        number: u8,
+        number: u32,
         pgn: Pgn,
         len: usize,
         meaning: Meaning,
@@ -240,10 +344,27 @@ enum Content {
 }
 
 #[derive(Debug)]
+struct GroupInFrame {
+    pgn: Pgn,
+    meaning: Meaning,
+    is_assured: bool,
+}
+
+#[derive(Debug)]
 enum Progress {
-    Going { packets: u8 },
+    Going {
+        packets: u32,
+    },
     Unknown,
-    Lost { expected: u8 },
+    Lost {
+        expected: u32,
+    },
+    /// Of a message that is too long to remember.
+    GivenUp,
+    /// Of a fast packet that goes on.
+    Fast,
+    /// Of a fast packet from which a frame is missing.
+    OutOfOrder,
 }
 
 /// What the data of a parameter group says.
@@ -257,33 +378,9 @@ enum Meaning {
     /// Of a claim.
     Name(Name),
     Command(Name, u8),
-    Faults {
-        lamps: u8,
-        faults: Vec<Fault>,
-        more: usize,
-    },
+    Faults(DiagnosticMessage),
     Text(String),
     Unknown(Preview),
-}
-
-/// A fault code, as in the current version of the standard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Fault {
-    /// What is faulty: a suspect parameter number.
-    spn: u32,
-    /// In what way.
-    failure_mode: u8,
-    count: u8,
-}
-
-impl Fault {
-    fn from_bytes([a, b, c, d]: [u8; 4]) -> Self {
-        Self {
-            spn: u32::from_le_bytes([a, b, c >> 5, 0]),
-            failure_mode: c & 0x1F,
-            count: d & 0x7F,
-        }
-    }
 }
 
 impl Meaning {
@@ -304,25 +401,8 @@ impl Meaning {
             }
             Pgn::ADDRESS_CLAIMED => name().map(Self::Name),
             Pgn::COMMANDED_ADDRESS => Some(Self::Command(name()?, *data.get(8)?)),
-            _ if FAULT_CODES.contains(&pgn.as_raw()) => {
-                let [lamps, _, codes @ ..] = data else {
-                    return None;
-                };
-                let codes = codes.chunks_exact(4);
-                let mut faults: Vec<_> = codes
-                    .map(|c| Fault::from_bytes([c[0], c[1], c[2], c[3]]))
-                    // There is none, which some send as zeros and some as ones.
-                    .filter(|fault| {
-                        !matches!((fault.spn, fault.failure_mode), (0, 0) | (0x7_FFFF, 31))
-                    })
-                    .collect();
-                let more = faults.len().saturating_sub(MAX_FAULTS);
-                faults.truncate(MAX_FAULTS);
-                Some(Self::Faults {
-                    lamps: *lamps,
-                    faults,
-                    more,
-                })
+            DiagnosticMessage::ACTIVE | DiagnosticMessage::EARLIER => {
+                DiagnosticMessage::decode(data).map(Self::Faults)
             }
             _ if TEXTS.contains(&pgn.as_raw()) && data.len() > 8 => {
                 let text = data.iter().map(|byte| match byte {
@@ -339,6 +419,11 @@ impl Meaning {
 /// The name of a parameter group, for a few that this crate has something to do with.
 fn group_name(pgn: Pgn) -> Option<&'static str> {
     Some(match pgn.as_raw() {
+        0x2500 => "Multi-PG",
+        0x4D00 => "FD.TP.CM",
+        0x4E00 => "FD.TP.DT",
+        0xC700 => "ETP.DT",
+        0xC800 => "ETP.CM",
         0xE800 => "Acknowledgment",
         0xEA00 => "Request",
         0xEB00 => "TP.DT",
@@ -354,12 +439,12 @@ fn group_name(pgn: Pgn) -> Option<&'static str> {
     })
 }
 
-struct Group(Pgn);
+struct Group(Pgn, Names);
 
 impl fmt::Display for Group {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)?;
-        match group_name(self.0) {
+        match group_name(self.0).or_else(|| (self.1)(self.0)) {
             Some(name) => write!(f, " {name}"),
             None => Ok(()),
         }
@@ -376,57 +461,25 @@ fn acknowledgment(control: u8) -> &'static str {
     }
 }
 
-/// The lamps that are on.
-fn lamps(byte: u8) -> impl Iterator<Item = &'static str> {
-    let lamps = [
-        (6_u8, "malfunction"),
-        (4, "red stop"),
-        (2, "amber warning"),
-        (0, "protect"),
-    ];
-    let is_on = move |(shift, name): (u8, _)| (byte >> shift & 3 == 1).then_some(name);
-    lamps.into_iter().filter_map(is_on)
-}
+struct MeaningText<'a>(&'a Meaning, Names);
 
-impl fmt::Display for Meaning {
+impl fmt::Display for MeaningText<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Request(pgn) => write!(f, "{}", Group(*pgn)),
-            Self::Acknowledgment { control, pgn } => {
-                write!(f, "{} for {}", acknowledgment(*control), Group(*pgn))
+        match self.0 {
+            Meaning::Request(pgn) => write!(f, "{}", Group(*pgn, self.1)),
+            Meaning::Acknowledgment { control, pgn } => {
+                write!(
+                    f,
+                    "{} for {}",
+                    acknowledgment(*control),
+                    Group(*pgn, self.1)
+                )
             }
-            Self::Name(name) => write!(f, "NAME {name}"),
-            Self::Command(name, address) => write!(f, "NAME {name} takes {address:02X}"),
-            Self::Faults {
-                lamps: byte,
-                faults,
-                more,
-            } => {
-                for (index, lamp) in lamps(*byte).enumerate() {
-                    write!(f, "{}{lamp}", if index == 0 { "lamps " } else { "+" })?;
-                }
-                if lamps(*byte).next().is_some() {
-                    f.write_str(", ")?;
-                }
-                if faults.is_empty() {
-                    f.write_str("no faults")?;
-                }
-                for (index, fault) in faults.iter().enumerate() {
-                    let comma = if index == 0 { "" } else { ", " };
-                    let Fault {
-                        spn,
-                        failure_mode,
-                        count,
-                    } = fault;
-                    write!(f, "{comma}SPN {spn} FMI {failure_mode} ({count}x)")?;
-                }
-                if *more > 0 {
-                    write!(f, " and {more} more")?;
-                }
-                Ok(())
-            }
-            Self::Text(text) => write!(f, "\"{text}\""),
-            Self::Unknown(data) => write!(f, "{data}"),
+            Meaning::Name(name) => write!(f, "NAME {name}"),
+            Meaning::Command(name, address) => write!(f, "NAME {name} takes {address:02X}"),
+            Meaning::Faults(faults) => write!(f, "{faults}"),
+            Meaning::Text(text) => write!(f, "\"{text}\""),
+            Meaning::Unknown(data) => write!(f, "{data}"),
         }
     }
 }
@@ -434,7 +487,8 @@ impl fmt::Display for Meaning {
 impl fmt::Display for Text {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let id = &self.id;
-        write!(f, "{} {:02X} to ", Group(id.pgn()), id.source())?;
+        let group = |pgn| Group(pgn, self.names);
+        write!(f, "{} {:02X} to ", group(id.pgn()), id.source())?;
         match id.destination() {
             Some(address) => write!(f, "{address:02X}")?,
             None => f.write_str("all")?,
@@ -442,7 +496,18 @@ impl fmt::Display for Text {
         write!(f, ", P{}", id.priority())?;
         match &self.content {
             Content::Group(Meaning::Unknown(data)) if data.is_empty() => Ok(()),
-            Content::Group(meaning) => write!(f, ": {meaning}"),
+            Content::Group(meaning) => write!(f, ": {}", MeaningText(meaning, self.names)),
+            Content::Groups(groups) => {
+                for (index, part) in groups.iter().enumerate() {
+                    let before = if index == 0 { ": " } else { "; " };
+                    write!(f, "{before}{}", group(part.pgn))?;
+                    if part.is_assured {
+                        f.write_str(" (with assurance data)")?;
+                    }
+                    write!(f, ": {}", MeaningText(&part.meaning, self.names))?;
+                }
+                Ok(())
+            }
             Content::Control(control, pgn) => {
                 f.write_str(": ")?;
                 match control {
@@ -453,6 +518,12 @@ impl fmt::Display for Text {
                     Control::ClearToSend { packets, next } => {
                         write!(f, "CTS {packets} packets from #{next}")
                     }
+                    Control::Offset { packets, offset } => {
+                        write!(f, "DPO {packets} packets after #{offset}")
+                    }
+                    Control::Finished { len, packets } => {
+                        write!(f, "EndOfMsgStatus {len} B in {packets} packets")
+                    }
                     Control::EndOfMessage { len, packets } => {
                         write!(f, "EndOfMsgAck {len} B in {packets} packets")
                     }
@@ -461,13 +532,16 @@ impl fmt::Display for Text {
                     }
                     Control::Abort(reason) => write!(f, "abort ({reason})"),
                 }?;
-                write!(f, " for {}", Group(*pgn))
+                write!(f, " for {}", group(*pgn))
             }
             Content::Packet { number, state } => {
                 write!(f, ": #{number}")?;
                 match state {
                     Progress::Going { packets } => write!(f, "/{packets}"),
                     Progress::Unknown => f.write_str(" (no transfer in progress)"),
+                    Progress::GivenUp => f.write_str(" (too long to put together)"),
+                    Progress::Fast => f.write_str(" of a fast packet"),
+                    Progress::OutOfOrder => f.write_str(" (a frame is missing)"),
                     Progress::Lost { expected } => write!(f, " (expected #{expected})"),
                 }
             }
@@ -478,8 +552,9 @@ impl fmt::Display for Text {
                 meaning,
             } => write!(
                 f,
-                ": #{number}, complete {} ({len} B): {meaning}",
-                Group(*pgn)
+                ": #{number}, complete {} ({len} B): {}",
+                group(*pgn),
+                MeaningText(meaning, self.names)
             ),
         }
     }
@@ -488,11 +563,9 @@ impl fmt::Display for Text {
 impl Description for Text {
     fn fields(&self) -> Vec<Field> {
         let id = &self.id;
-        let (pgn, meaning) = match &self.content {
-            Content::Group(meaning) => (id.pgn(), Some(meaning)),
-            Content::Complete { pgn, meaning, .. } => (*pgn, Some(meaning)),
-            Content::Control(_, pgn) => (*pgn, None),
-            Content::Packet { .. } => (id.pgn(), None),
+        let pgn = match &self.content {
+            Content::Complete { pgn, .. } | Content::Control(_, pgn) => *pgn,
+            _ => id.pgn(),
         };
         let mut fields = Vec::from([
             Field::new("pgn", pgn.as_raw()),
@@ -500,27 +573,44 @@ impl Description for Text {
             Field::new("priority", id.priority()),
         ]);
         fields.extend(id.destination().map(|to| Field::new("destination", to)));
-        match meaning {
-            Some(Meaning::Request(pgn)) => fields.push(Field::new("requested", pgn.as_raw())),
-            Some(Meaning::Acknowledgment { control, pgn }) => {
+        match &self.content {
+            Content::Group(meaning) | Content::Complete { meaning, .. } => {
+                meaning.add_to(&mut fields);
+            }
+            Content::Groups(groups) => {
+                for group in groups {
+                    fields.push(Field::new("group", group.pgn.as_raw()));
+                    group.meaning.add_to(&mut fields);
+                }
+            }
+            Content::Control(..) | Content::Packet { .. } => {}
+        }
+        fields
+    }
+}
+
+impl Meaning {
+    fn add_to(&self, fields: &mut Vec<Field>) {
+        match self {
+            Self::Request(pgn) => fields.push(Field::new("requested", pgn.as_raw())),
+            Self::Acknowledgment { control, pgn } => {
                 fields.push(Field::new("answer", acknowledgment(*control)));
                 fields.push(Field::new("requested", pgn.as_raw()));
             }
-            Some(Meaning::Name(name)) => fields.push(Field::new("name", name.as_raw())),
-            Some(Meaning::Command(name, address)) => {
+            Self::Name(name) => fields.push(Field::new("name", name.as_raw())),
+            Self::Command(name, address) => {
                 fields.push(Field::new("name", name.as_raw()));
                 fields.push(Field::new("address", *address));
             }
-            Some(Meaning::Faults { faults, .. }) => {
-                for fault in faults {
+            Self::Faults(message) => {
+                for fault in &message.faults {
                     fields.push(Field::new("spn", fault.spn));
                     fields.push(Field::new("fmi", fault.failure_mode));
                     fields.push(Field::new("count", fault.count));
                 }
             }
-            Some(Meaning::Text(text)) => fields.push(Field::new("text", text.as_str())),
-            Some(Meaning::Unknown(_)) | None => {}
+            Self::Text(text) => fields.push(Field::new("text", text.as_str())),
+            Self::Unknown(_) => {}
         }
-        fields
     }
 }

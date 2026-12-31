@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use canbus::{Bus, Error, ErrorKind, Frame, Result};
+use canbus::{Bus, Error, ErrorKind, Frame, Result, Timestamp};
 use canbus_io::Pacer;
 
 use crate::bus_args::BusArgs;
@@ -17,6 +17,10 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) struct Args {
     /// The log file. Its extension says the format
     file: PathBuf,
+
+    /// Start this many seconds after the first message
+    #[arg(long, value_name = "SECONDS", value_parser = seconds)]
+    from: Option<Duration>,
 
     /// Don't wait as long as recorded between messages, but only for --gap
     #[arg(long, alias = "ignore_timestamps", conflicts_with_all = ["speed", "skip"])]
@@ -94,7 +98,17 @@ fn play(args: &Args, show: bool, env: &Env, bus: &dyn Bus, sent: &mut Sent) -> R
     if args.ignore_timestamps {
         pacer = pacer.fixed_gap(args.gap);
     }
-    for msg in canbus_io::read(&args.file)? {
+    let mut log = canbus_io::read(&args.file)?;
+    if let Some(from) = args.from {
+        let Some(first) = log.next().transpose()? else {
+            return Ok(());
+        };
+        let time = first.timestamp.as_nanos();
+        let from = u64::try_from(from.as_nanos()).unwrap_or(u64::MAX);
+        let time = time.saturating_add(from);
+        log.seek(Timestamp::from_nanos(time, first.timestamp.source()))?;
+    }
+    for msg in log {
         let msg = msg?;
         // Those can only be received.
         if matches!(msg.frame, Frame::Error(_)) {

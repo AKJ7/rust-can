@@ -8,7 +8,7 @@ use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 
 use crate::database::Database;
 use crate::error::{DbError, Report, Result};
-use crate::{arxml, dbc, dbf, kcd, sym};
+use crate::{arxml, dbc, dbf, kcd, ldf, sym};
 
 /// The formats of files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,6 +24,12 @@ pub enum Format {
     Sym,
     /// BUSMASTER's.
     Dbf,
+    /// Descriptions of LIN networks: see [`Ldf`](crate::Ldf), which has all that is in them.
+    ///
+    /// The messages have the identifiers of LIN, from 0 to 63. A signal with several scales is
+    /// not scaled at all, and one that is an array of bytes is a number whose highest byte is
+    /// the first.
+    Ldf,
 }
 
 impl Format {
@@ -36,6 +42,7 @@ impl Format {
             "kcd" => Self::Kcd,
             "sym" => Self::Sym,
             "dbf" => Self::Dbf,
+            "ldf" => Self::Ldf,
             _ => return None,
         })
     }
@@ -115,7 +122,7 @@ impl LoadOptions {
         self.parse(&text, format)
     }
 
-    fn decode<'a>(&self, bytes: &'a [u8]) -> Result<Cow<'a, str>> {
+    pub(crate) fn decode<'a>(&self, bytes: &'a [u8]) -> Result<Cow<'a, str>> {
         let given = match &self.encoding {
             Some(name) => Some(
                 Encoding::for_label(name.as_bytes())
@@ -150,6 +157,7 @@ impl LoadOptions {
             Format::Kcd => kcd::read(text, &mut report)?,
             Format::Sym => sym::read(text, &mut report)?,
             Format::Dbf => dbf::read(text, &mut report)?,
+            Format::Ldf => ldf::contents(&ldf::read(text, &mut report)?, &mut report)?,
         };
         if self.j1939 {
             for message in &mut contents.messages {

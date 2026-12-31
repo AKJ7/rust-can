@@ -176,7 +176,7 @@ def test_a_notifier_passes_messages_on(pair):
 
 
 START = 1_700_000_000.125
-FILES = ["x.asc", "x.asc.gz", "x.blf", "x.csv", "x.db", "x.log", "x.log.gz", "x.mf4", "x.trc"]
+FILES = ["x.asc", "x.asc.gz", "x.blf", "x.csv", "x.db", "x.log", "x.log.gz", "x.mf4", "x.trc", "x.pcap", "x.pcapng"]
 
 
 def messages(count=3):

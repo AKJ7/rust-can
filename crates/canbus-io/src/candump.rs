@@ -44,7 +44,12 @@ impl Decoder for Reader {
         };
         let time = Timestamp::from_nanos(time, TimestampSource::Unknown);
         let msg = Message::new(self::frame(frame)?, time);
-        Ok(Some(msg.with_channel(channel).with_direction(direction)))
+        let msg = msg.with_channel(channel).with_direction(direction);
+        Ok(Some(msg.into()))
+    }
+
+    fn can_jump(&self) -> bool {
+        true
     }
 }
 

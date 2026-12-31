@@ -26,6 +26,8 @@ fn to_format(name: &str) -> PyResult<Format> {
         "csv" => Ok(Format::Csv),
         "mf4" => Ok(Format::Mf4),
         "log" => Ok(Format::Candump),
+        "pcap" => Ok(Format::Pcap),
+        "pcapng" => Ok(Format::PcapNg),
         "sqlite" => Ok(Format::Sqlite),
         "trc" => Ok(Format::Trc),
         _ => Err(PyValueError::new_err(format!("unknown format `{name}`"))),
@@ -144,7 +146,7 @@ impl Reader {
             }),
             batch,
             relative,
-            linux_errors: format == Format::Candump,
+            linux_errors: matches!(format, Format::Candump | Format::Pcap | Format::PcapNg),
             flavour: Flavour::new(python_can),
         })
     }

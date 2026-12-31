@@ -1,6 +1,6 @@
 [package]
 name = "rust-can-io"
-description = "Reads and writes CAN log files (BLF, MF4, ASC, candump, TRC, CSV, SQLite) for the rust-can crate"
+description = "Reads and writes CAN log files (BLF, MF4, ASC, candump, TRC, CSV, pcap, SQLite) for the rust-can crate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,18 +1,21 @@
 //! Vector's ASC format, as `CANoe` and `CANalyzer` write it and python-can does.
+//!
+//! The lines about LIN are as Tobias Lorenz's `vector_asc` reads and writes them.
 
 use std::fmt::Write as _;
 
+use canbus_core::lin::{Checksum, LinError, LinErrorKind, LinEvent, LinFrame, LinId, LinMessage};
 use canbus_core::{
     Channel, DataFrame, Direction, ErrorClass, ErrorFrame, FdFrame, Frame, Message, RemoteFrame,
     Timestamp, TimestampSource, frame::dlc_to_len,
 };
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, TimeZone as _, Utc};
 
-use crate::WriteOptions;
 use crate::text::{
     Decoder, Encoder, Line, LineError, data, direction, hex, make_id, micros, number, raw_id,
     seconds,
 };
+use crate::{Entry, WriteOptions};
 
 // Flags of CAN FD messages.
 const REMOTE: u32 = 1 << 4;
@@ -75,15 +78,23 @@ impl Decoder for Reader {
         } else {
             time
         };
+        let time = self.start.saturating_add(self.last);
+        let time = Timestamp::from_nanos(time, TimestampSource::Unknown);
+        if let Some(channel) = tokens.get(1).and_then(|t| lin_channel(t)) {
+            let Some((event, direction)) = self.lin_event(&tokens[2..])? else {
+                return Ok(None);
+            };
+            let mut msg = LinMessage::new(event, time).with_direction(direction);
+            msg.channel = channel.checked_sub(1).map(Channel::Index);
+            return Ok(Some(Entry::Lin(msg)));
+        }
         let Some((frame, channel, direction)) = self.event(&tokens[1..])? else {
             return Ok(None);
         };
-        let time = self.start.saturating_add(self.last);
-        let time = Timestamp::from_nanos(time, TimestampSource::Unknown);
         let mut msg = Message::new(frame, time).with_direction(direction);
         // They count from 1.
         msg.channel = channel.checked_sub(1).map(Channel::Index);
-        Ok(Some(msg))
+        Ok(Some(Entry::Can(msg)))
     }
 
     fn start(&self) -> u64 {
@@ -196,6 +207,89 @@ impl Reader {
             .with_brs(*brs == "1")
             .with_esi(*esi == "1")
             .into())
+    }
+}
+
+/// `Li` for the first channel, then `L2` and so on.
+fn lin_channel(text: &str) -> Option<u32> {
+    let number = text.strip_prefix('L')?;
+    if number == "i" {
+        return Some(1);
+    }
+    number.parse().ok()
+}
+
+impl Reader {
+    /// What follows the channel in a line about LIN. `None` for what there is no event for,
+    /// such as statistics.
+    fn lin_event(&self, tokens: &[&str]) -> Result<Option<(LinEvent, Direction)>, LineError> {
+        let rx = |event: LinEvent| Ok(Some((event, Direction::Rx)));
+        let parse_id = |text: &str| {
+            let id = number(text, self.base).and_then(|n| u8::try_from(n).ok());
+            // It can also be the name of the frame, which says nothing without its database.
+            id.and_then(|id| LinId::new(id).ok())
+                .ok_or("its identifier is a name or malformed")
+        };
+        let parse_len = |text: &str| {
+            let len = number(text, 10).filter(|len| *len <= 8);
+            len.map(|len| len as usize).ok_or("its length is malformed")
+        };
+        match tokens {
+            ["SyncError", ..] => rx(LinError::new(LinErrorKind::Sync).into()),
+            ["SleepModeEvent", _, rest @ ..] => {
+                // Its text is for people. Other ones say that the bus is awake.
+                let sleeps = rest.starts_with(&["entering"]) || rest.starts_with(&["Entering"]);
+                if sleeps {
+                    rx(LinEvent::Sleep)
+                } else {
+                    Ok(None)
+                }
+            }
+            ["WakeupFrame", dir, ..] => Ok(parse_direction(dir).map(|dir| (LinEvent::WakeUp, dir))),
+            ["RcvError:", ..] => rx(LinError::new(LinErrorKind::Other(None)).into()),
+            [id, _, "RcvError:", rest @ ..] => {
+                let mut error = LinError::new(LinErrorKind::Other(None)).with_id(parse_id(id)?);
+                // `HasDatabytes = 1 05 00 … SOF = …`
+                let mut after = rest.iter().skip_while(|t| **t != "HasDatabytes").skip(1);
+                if after.next() == Some(&"=") && after.next() == Some(&"1") {
+                    let bytes = after.map_while(|t| number(t, self.base));
+                    let bytes: Vec<u8> = bytes.map_while(|n| u8::try_from(n).ok()).collect();
+                    error = error.with_data(&bytes);
+                }
+                rx(error.into())
+            }
+            [id, "TransmErr", ..] => rx(LinEvent::NoResponse(parse_id(id)?)),
+            [id, "CSErr", dir, len, rest @ ..] => {
+                let bytes = data(rest, parse_len(len)?, self.base)?;
+                let error = LinError::new(LinErrorKind::Checksum).with_id(parse_id(id)?);
+                let direction = parse_direction(dir).unwrap_or_default();
+                Ok(Some((error.with_data(&bytes).into(), direction)))
+            }
+            // A short disturbance, with its length in microseconds.
+            ["Spike", ..] => Ok(None),
+            [id, dir @ ("Rx" | "Tx"), len, rest @ ..] => {
+                let (id, len) = (parse_id(id)?, parse_len(len)?);
+                let bytes = data(rest, len, self.base)?;
+                let value = |name: &str| {
+                    let at = rest.iter().position(|t| *t == name)?;
+                    (rest.get(at + 1) == Some(&"=")).then(|| rest.get(at + 2).copied())?
+                };
+                let checksum = value("checksum").and_then(|c| number(c, self.base));
+                let checksum = match value("CSM") {
+                    Some("classic") => Checksum::Classic,
+                    Some("enhanced") => Checksum::Enhanced,
+                    // Older files only have the checksum itself.
+                    _ => [Checksum::Classic, Checksum::Enhanced]
+                        .into_iter()
+                        .find(|c| Some(u32::from(c.compute(id, &bytes))) == checksum)
+                        .unwrap_or_default(),
+                };
+                let frame = LinFrame::new(id, &bytes)?.with_checksum(checksum);
+                let direction = parse_direction(dir).unwrap_or_default();
+                Ok(Some((frame.into(), direction)))
+            }
+            _ => Ok(None),
+        }
     }
 }
 
@@ -315,7 +409,7 @@ impl Encoder for Writer {
         let channel = self.options.number(msg.channel.as_ref());
         let (raw, extended) = raw_id(&msg.frame);
         let id = format!("{raw:X}{}", if extended { "x" } else { "" });
-        let dir = direction(msg);
+        let dir = direction(msg.direction);
         let text = match &msg.frame {
             Frame::Data(f) => format!(
                 "{channel}  {id:<15} {dir:<4} d {:x} {}",
@@ -344,9 +438,78 @@ impl Encoder for Writer {
                     0
                 )
             }
-            _ => return Err("ASC files can't hold CAN XL frames"),
+            _ => {
+                return Err(
+                    "ASC files here can't hold CAN XL frames, as no description of them is public",
+                );
+            }
         };
         self.put(out, msg.timestamp.as_nanos(), &text);
+        Ok(())
+    }
+
+    fn lin_message(&mut self, out: &mut String, msg: &LinMessage) -> Result<(), &'static str> {
+        // The times and baud rates that a frame's line ends with aren't known.
+        const HEADER: &str = "SOF = 0.000000  BR = 0      break = 0      0       EOH = 0.000000";
+        let channel = match self.options.number(msg.channel.as_ref()) {
+            1 => "i".to_owned(),
+            number => number.to_string(),
+        };
+        let id = msg.frame.id().map(|id| format!("{:02x}", id.as_raw()));
+        let id = id.unwrap_or_default();
+        let dir = direction(msg.direction);
+        let bytes = |data: &[u8]| hex(data, " ").to_lowercase();
+        let end = |data: &[u8], checksum: u8, model: &str| {
+            let ends = " 0.000000".repeat(data.len());
+            format!(
+                "checksum = {checksum:02x}   header time =   0, full time =   0  {HEADER}   \
+                 EOB = {ends}  sim = 0    EOF = 0.000000  RBR = 0      HBR = 0.000000  \
+                 HSO = 0         RSO = 0         CSM = {model}"
+            )
+        };
+        let text = match &msg.frame {
+            LinEvent::Frame(f) => {
+                let model = match f.checksum_type() {
+                    Checksum::Classic => "classic",
+                    Checksum::Enhanced => "enhanced",
+                };
+                format!(
+                    "{id:<12}    {dir}       {} {}  {}",
+                    f.data().len(),
+                    bytes(f.data()),
+                    end(f.data(), f.checksum(), model)
+                )
+            }
+            LinEvent::NoResponse(_) => format!(
+                "{id:<12} TransmErr    header time =   0, full time =   0  {HEADER}  \
+                 HBR = 0.000000  HSO = 0         CSM = unknown"
+            ),
+            LinEvent::Error(e) => match e.kind() {
+                LinErrorKind::Checksum if e.id().is_some() => {
+                    let end = end(e.data(), 0, "error");
+                    let (len, data) = (e.data().len(), bytes(e.data()));
+                    format!("{id} CSErr {dir}    {len} {data}  {end}")
+                }
+                LinErrorKind::Sync => "             SyncError    0   0   0   0".to_owned(),
+                kind => {
+                    let start = match e.id() {
+                        Some(_) => format!("{id:<12} {}", e.data().len()),
+                        None => String::new(),
+                    };
+                    let has = u8::from(!e.data().is_empty());
+                    let data = bytes(e.data());
+                    format!(
+                        "{start} RcvError: {kind}  StateReason = 00  ShortError = 0  \
+                         DlcTimeout = 0  HasDatabytes = {has} {data}  SOF = 0.000000  \
+                         BR = 0      break = 0      0"
+                    )
+                }
+            },
+            LinEvent::WakeUp => format!("WakeupFrame     {dir}         00"),
+            LinEvent::Sleep => "SleepModeEvent 0 entering sleep mode".to_owned(),
+            _ => return Err("ASC files here can't hold this kind of LIN event"),
+        };
+        self.put(out, msg.timestamp.as_nanos(), &format!("L{channel} {text}"));
         Ok(())
     }
 

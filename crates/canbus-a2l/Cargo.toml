@@ -1,0 +1,40 @@
+[package]
+name = "rust-can-a2l"
+description = "A2L and CDFX files for the rust-can crate: what is where in a control unit's memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["a2l", "asap2", "xcp", "calibration", "automotive"]
+categories = ["parser-implementations"]
+readme = "README.md"
+
+[lib]
+name = "canbus_a2l"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = []
+# Measuring and calibrating by name with rust-can-xcp
+xcp = ["dep:canbus-xcp"]
+
+[dependencies]
+canbus-core = { workspace = true, features = ["std"] }
+canbus-xcp = { workspace = true, optional = true }
+roxmltree.workspace = true
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["virtual"] }
+canbus-xcp.workspace = true
+proptest.workspace = true
+
+[[test]]
+name = "xcp"
+required-features = ["xcp"]
+
+[lints]
+workspace = true

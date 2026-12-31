@@ -1,9 +1,12 @@
 //! [`Config`]: a node's settings.
 
+use alloc::collections::BTreeSet;
 use core::ops::RangeInclusive;
 use core::time::Duration;
 
 use canbus_core::{Error, ErrorKind, Result};
+
+use crate::Pgn;
 
 /// The highest address that a node can have.
 pub(crate) const MAX_ADDRESS: u8 = 253;
@@ -26,6 +29,19 @@ pub struct Config {
     /// permission to go on: 16 by default, and at least 1. If one is lost, it is asked for
     /// at the end of these.
     pub packets_per_block: u8,
+    /// The longest message to receive, if it is one of more than 1785 bytes: 117 MB by default,
+    /// which is the most there can be. Memory only grows with what arrives.
+    pub max_len: usize,
+    /// Whether to send as in J1939-22, for networks with CAN FD: messages of up to 60 bytes in
+    /// one frame, and longer ones with its own transport protocol. Off by default. Such messages
+    /// are always received.
+    pub fd: bool,
+    /// Whether CAN FD frames change to the higher bitrate.
+    pub brs: bool,
+    /// The parameter groups that go as fast packets, as in NMEA 2000: up to 223 bytes in several
+    /// frames, without waiting. None by default. A frame doesn't say whether it is one, so both
+    /// sides must know. The feature `nmea2000` has a list.
+    pub fast_packets: BTreeSet<Pgn>,
     /// How long to wait for the bus to accept a frame: 1 s by default. [`Node`](crate::Node)
     /// has no bus and doesn't use it.
     pub send_timeout: Duration,
@@ -38,6 +54,10 @@ impl Default for Config {
             other_addresses: 128..=247,
             broadcast_interval: Duration::from_millis(50),
             packets_per_block: 16,
+            max_len: 7 * 0xFF_FFFF,
+            fd: false,
+            brs: false,
+            fast_packets: BTreeSet::new(),
             send_timeout: Duration::from_secs(1),
         }
     }
@@ -69,6 +89,28 @@ impl Config {
     #[must_use]
     pub fn with_packets_per_block(mut self, packets_per_block: u8) -> Self {
         self.packets_per_block = packets_per_block;
+        self
+    }
+
+    /// With [`Config::max_len`].
+    #[must_use]
+    pub fn with_max_len(mut self, max_len: usize) -> Self {
+        self.max_len = max_len;
+        self
+    }
+
+    /// With [`Config::fd`], and [`Config::brs`] as given. The bus has to be open for CAN FD.
+    #[must_use]
+    pub fn with_fd(mut self, brs: bool) -> Self {
+        self.fd = true;
+        self.brs = brs;
+        self
+    }
+
+    /// With more [`Config::fast_packets`].
+    #[must_use]
+    pub fn with_fast_packets(mut self, fast_packets: impl IntoIterator<Item = Pgn>) -> Self {
+        self.fast_packets.extend(fast_packets);
         self
     }
 

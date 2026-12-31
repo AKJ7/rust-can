@@ -3,14 +3,15 @@
 use std::io::Write as _;
 
 use canbus_core::lin::LinMessage;
-use canbus_core::{Direction, Frame, Message, Timestamp, TimestampSource};
+use canbus_core::{Direction, Frame, Message, Timestamp, TimestampSource, XlFrame};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 
 use super::{
-    BASE_HEADER_SIZE, CAN_ERROR_EXT, CAN_FD_MESSAGE, CAN_MESSAGE, EARLIEST, FD_BRS, FD_EDL, FD_ESI,
-    FILE_HEADER_SIZE, FILE_HEADER_USED, FLAG_REMOTE, FLAG_TX, GLOBAL_MARKER, Header, ID_EXTENDED,
-    LOG_CONTAINER, NOT_COMPRESSED, OBJECT_HEADER_SIZE, OBJECT_SIGNATURE, TIME_NANOS, ZLIB,
+    BASE_HEADER_SIZE, CAN_ERROR_EXT, CAN_FD_MESSAGE, CAN_MESSAGE, CAN_XL, EARLIEST, FD_BRS, FD_EDL,
+    FD_ESI, FILE_HEADER_SIZE, FILE_HEADER_USED, FLAG_REMOTE, FLAG_TX, GLOBAL_MARKER, Header,
+    ID_EXTENDED, LOG_CONTAINER, NOT_COMPRESSED, OBJECT_HEADER_SIZE, OBJECT_SIGNATURE, TIME_NANOS,
+    XL_RRS, XL_SEC, XL_SIZE, XL_XLF, ZLIB,
 };
 use crate::WriteOptions;
 use crate::text::raw_id;
@@ -120,6 +121,12 @@ impl Writer {
                 body[14] = u8::try_from(f.len()).unwrap_or(64);
                 body[20..20 + f.len()].copy_from_slice(f.data());
                 (CAN_FD_MESSAGE, 84)
+            }
+            Frame::Xl(f) => {
+                let number = u8::try_from(u16::from_le_bytes(channel)).unwrap_or(u8::MAX);
+                let body = encode_xl(f, number, msg.direction);
+                self.object(out, CAN_XL, msg.timestamp, &body);
+                return Ok(());
             }
             Frame::Error(_) => (CAN_ERROR_EXT, 32),
             _ => return Err("BLF files here can't hold this kind of frame"),
@@ -243,4 +250,25 @@ impl Writer {
     pub(crate) fn pending(&self) -> usize {
         self.pending.len()
     }
+}
+
+/// The object for a CAN XL frame, without its header. What only the bus knows, such as
+/// checksums and durations, is 0.
+fn encode_xl(frame: &XlFrame, channel: u8, direction: Direction) -> Vec<u8> {
+    let len = u16::try_from(frame.data().len()).unwrap_or(0);
+    let flags =
+        XL_XLF | if frame.sec() { XL_SEC } else { 0 } | if frame.rrs() { XL_RRS } else { 0 };
+    let mut body = vec![0; XL_SIZE];
+    body[0] = channel;
+    body[2] = u8::from(direction == Direction::Tx);
+    body[12..16].copy_from_slice(&u32::from(frame.priority()).to_le_bytes());
+    body[16] = frame.sdt();
+    // The DLC of CAN XL is one less than the length.
+    body[18..20].copy_from_slice(&len.saturating_sub(1).to_le_bytes());
+    body[20..22].copy_from_slice(&len.to_le_bytes());
+    body[26] = frame.vcid();
+    body[28..32].copy_from_slice(&frame.af().to_le_bytes());
+    body[48..52].copy_from_slice(&flags.to_le_bytes());
+    body.extend(frame.data());
+    body
 }

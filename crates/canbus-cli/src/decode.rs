@@ -16,7 +16,7 @@ const POLL: Duration = Duration::from_millis(20);
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Args {
-    /// The database: a dbc, arxml, kcd, sym or dbf file
+    /// The database: a dbc, arxml, kcd, sym, dbf or ldf file
     database: PathBuf,
 
     /// The log file to decode. Without it, a bus is

@@ -61,7 +61,8 @@ usb2can = ["ffi", "usb"]
 j2534 = ["ffi", "windows-sys?/Win32_System_Registry"]
 # or a TMC RP1210 one (canbus::passthru::rp1210)
 rp1210 = ["ffi"]
-# LIN: buses, frames and schedules (canbus::lin). On Linux also sllin's SocketCAN interfaces
+# LIN: buses, frames and schedules (canbus::lin). With `virtual` also a bus in this process, and
+# on Linux with `socketcan` sllin's interfaces
 lin = []
 # PEAK's LIN adapters, through the PLIN-API. Windows only
 plin = ["lin", "ffi"]
@@ -163,7 +164,7 @@ canbus = { package = "rust-can", path = ".", features = [
     "conformance", "virtual", "tokio", "futures", "socketcand", "slcan", "serial", "robotell",
     "seeedstudio", "usbcan_analyzer", "gvret", "gs_usb", "cantact", "canalystii", "panda",
     "udp_multicast", "canexplorer_remote", "panda_udp",
-    "elm327", "elm327_kline", "elm327_vpw", "j1708", "kline_raw",
+    "elm327", "elm327_kline", "elm327_vpw", "j1708", "kline_raw", "lin",
 ] }
 futures-util.workspace = true
 proptest.workspace = true

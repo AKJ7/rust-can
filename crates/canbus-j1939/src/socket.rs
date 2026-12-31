@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use canbus_core::{Bus, Direction, Error, ErrorKind, Filter, Result};
 
-use crate::{Config, Event, J1939Error, J1939Message, Name, Node, Pgn, SendId};
+use crate::{Assurance, Config, Event, Group, J1939Error, J1939Message, Name, Node, Pgn, SendId};
 
 /// How long the thread waits for a frame before it looks whether to stop.
 const POLL: Duration = Duration::from_millis(50);
@@ -57,7 +57,7 @@ struct Shared {
 
 struct State {
     node: Node,
-    received: VecDeque<J1939Message>,
+    received: VecDeque<(J1939Message, Option<Assurance>)>,
     /// How sending went, for the threads that wait for it.
     results: BTreeMap<SendId, Result<()>>,
     /// An error of the bus that no call has returned yet.
@@ -187,11 +187,49 @@ impl J1939 {
     ///   source is a [`J1939Error`].
     /// - Those of [`Bus::send`].
     pub fn send(&self, message: &J1939Message) -> Result<()> {
+        self.send_with(|node| node.send(message))
+    }
+
+    /// Sends several parameter groups in one CAN FD frame (J1939-22), to one node, or to all with
+    /// `None`. They need 4 bytes each, and with these at most 64.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`J1939::send`].
+    pub fn send_groups(
+        &self,
+        destination: Option<u8>,
+        priority: u8,
+        groups: &[Group],
+    ) -> Result<()> {
+        self.send_with(|node| node.send_groups(destination, priority, groups))
+    }
+
+    /// Starts sending, without waiting. [`J1939::sent`] has the result later.
+    #[cfg(feature = "isobus")]
+    pub(crate) fn start_send(&self, message: &J1939Message) -> Result<SendId> {
         let mut state = self.shared.lock();
         if state.closed {
             return Err(closed());
         }
         let id = state.node.send(message)?;
+        drop(state);
+        self.shared.transmit();
+        Ok(id)
+    }
+
+    /// The result, once there is one.
+    #[cfg(feature = "isobus")]
+    pub(crate) fn sent(&self, id: SendId) -> Option<Result<()>> {
+        self.shared.lock().results.remove(&id)
+    }
+
+    fn send_with(&self, send: impl FnOnce(&mut Node) -> Result<SendId, J1939Error>) -> Result<()> {
+        let mut state = self.shared.lock();
+        if state.closed {
+            return Err(closed());
+        }
+        let id = send(&mut state.node)?;
         loop {
             drop(state);
             // The thread does this too, but may be waiting for a frame.
@@ -231,6 +269,20 @@ impl J1939 {
     ///
     /// Those of [`Bus::recv`]. Unless it is [`ErrorKind::Closed`], receiving goes on.
     pub fn recv(&self, timeout: Option<Duration>) -> Result<Option<J1939Message>> {
+        let received = self.recv_with_assurance(timeout)?;
+        Ok(received.map(|(message, _)| message))
+    }
+
+    /// Like [`J1939::recv`], with the assurance data that J1939-22 messages can have.
+    /// [`J1939::recv`] drops these. Neither checks them.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`J1939::recv`].
+    pub fn recv_with_assurance(
+        &self,
+        timeout: Option<Duration>,
+    ) -> Result<Option<(J1939Message, Option<Assurance>)>> {
         // A timeout too long to represent is the same as none.
         let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
         let mut state = self.shared.lock();
@@ -271,6 +323,14 @@ impl State {
         }
     }
 
+    fn push(&mut self, message: J1939Message, assurance: Option<Assurance>) {
+        if self.received.len() >= QUEUE_SIZE {
+            self.received.pop_front();
+            self.stats.dropped += 1;
+        }
+        self.received.push_back((message, assurance));
+    }
+
     fn handle_events(&mut self) {
         while let Some(event) = self.node.poll_event() {
             match event {
@@ -282,12 +342,9 @@ impl State {
                 Event::SendFailed(id, e) => {
                     self.results.insert(id, Err(e.into()));
                 }
-                Event::Received(message) => {
-                    if self.received.len() >= QUEUE_SIZE {
-                        self.received.pop_front();
-                        self.stats.dropped += 1;
-                    }
-                    self.received.push_back(message);
+                Event::Received(message) => self.push(message, None),
+                Event::ReceivedWithAssurance(message, assurance) => {
+                    self.push(message, Some(assurance));
                 }
                 Event::ReceiveFailed { .. } => self.stats.incomplete += 1,
             }

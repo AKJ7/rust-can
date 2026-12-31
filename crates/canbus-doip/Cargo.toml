@@ -1,0 +1,42 @@
+[package]
+name = "rust-can-doip"
+description = "DoIP (ISO 13400-2) for the rust-can crate: UDS over Ethernet, for testers and gateways"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["doip", "uds", "diagnostics", "automotive", "ethernet"]
+categories = ["network-programming"]
+readme = "README.md"
+
+[lib]
+name = "canbus_doip"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = []
+# TLS, for vehicles that demand it. Needs a C compiler
+tls = ["dep:rustls"]
+
+[dependencies]
+canbus-core = { workspace = true, features = ["std"] }
+canbus-uds = { workspace = true, features = ["std"] }
+if-addrs.workspace = true
+log.workspace = true
+rustls = { workspace = true, optional = true }
+
+[dev-dependencies]
+canbus = { workspace = true, features = ["virtual"] }
+canbus-isotp = { workspace = true, features = ["std"] }
+proptest.workspace = true
+
+[[test]]
+name = "tls"
+required-features = ["tls"]
+
+[lints]
+workspace = true

@@ -4,14 +4,14 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use canbus_core::{DataFrame, Frame, Result};
+use canbus_core::{DataFrame, FdFrame, Frame, Result};
 
 use crate::config::MAX_ADDRESS;
-use crate::transport::{
-    self, ANSWER, Control, HOLD, MAX_LEN, MAX_RETRIES, NEXT_PACKET, PACKET_LEN,
-};
+use crate::fd::{Assurance, Group};
+use crate::transport::{ANSWER, CONFIRMATION, Control, HOLD, Kind, MAX_RETRIES, NEXT_PACKET};
 use crate::{
-    AbortReason, Config, GLOBAL_ADDRESS, J1939Error, J1939Id, J1939Message, NULL_ADDRESS, Name, Pgn,
+    AbortReason, Config, GLOBAL_ADDRESS, J1939Error, J1939Id, J1939Message, NULL_ADDRESS, Name,
+    Pgn, fast, fd,
 };
 
 /// How long other nodes have to object to a claim, and between attempts to send one.
@@ -40,6 +40,8 @@ pub enum Event {
     SendFailed(SendId, J1939Error),
     /// A message for this node or every node was received.
     Received(J1939Message),
+    /// Like [`Event::Received`], with data to check it with (J1939-22). Nothing has checked it.
+    ReceivedWithAssurance(J1939Message, Assurance),
     /// Receiving a message of more than 8 bytes was given up.
     ReceiveFailed {
         /// The sender's address.
@@ -51,8 +53,13 @@ pub enum Event {
     },
 }
 
-/// A node's side of the protocol: address claiming (J1939-81) and the transport protocol
-/// (J1939-21), with any number of messages at the same time.
+/// A node's side of the protocol: address claiming (J1939-81) and the transport protocols, with
+/// any number of messages at the same time.
+///
+/// Up to 1785 bytes go with the transport protocol of J1939-21, and more with the extended one of
+/// ISO 11783-3, which is only for messages to one node. With [`Config::fd`], it is that of
+/// J1939-22. Messages about [`Config::fast_packets`] go as in NMEA 2000. All of these are
+/// received at any time.
 ///
 /// It does nothing by itself. Its user passes in received frames and the time, which
 /// counts from any fixed moment, and in a loop:
@@ -79,11 +86,16 @@ pub struct Node {
     announce: Option<Duration>,
     /// The other nodes' addresses.
     others: BTreeMap<u8, Name>,
-    /// Single frames to send, and which message each is, if it is one.
-    outbox: VecDeque<(Frame, Option<SendId>)>,
+    /// Frames that can go at once.
+    outbox: VecDeque<Single>,
     /// In the order they were asked for. Those to the same destination go one by one.
     sending: Vec<Outgoing>,
     receiving: Vec<Incoming>,
+    /// Fast packets being received, by the sender, the receiver and what they are about, and
+    /// until when the next one has to come.
+    fast: BTreeMap<(u8, Option<u8>, Pgn), (fast::Unfinished, Duration)>,
+    /// The number of the next fast packet message.
+    sequences: BTreeMap<Pgn, u8>,
     events: VecDeque<Event>,
     next_id: u64,
     /// What the last frame handed out was.
@@ -107,16 +119,26 @@ enum Last {
     Other,
 }
 
-/// A message of more than 8 bytes being sent.
+#[derive(Debug)]
+struct Single {
+    frame: Frame,
+    /// The message it belongs to, if it does.
+    id: Option<SendId>,
+    /// Whether it is the last frame of the message.
+    is_last: bool,
+}
+
+/// A message being sent with a transport protocol.
 #[derive(Debug)]
 struct Outgoing {
     id: SendId,
     message: J1939Message,
-    packets: u8,
+    kind: Kind,
+    packets: u32,
     state: SendState,
     /// The first packet of the block asked for last, and how often in a row it was asked
     /// for again.
-    requested: u8,
+    requested: u32,
     retries: u8,
     /// Whether every packet was sent at least once.
     complete: bool,
@@ -128,20 +150,34 @@ enum SendState {
     Queued,
     Announce,
     AwaitAnswer(Duration),
+    /// Say where the next packets start, with the extended protocol.
+    Offset {
+        next: u32,
+        last: u32,
+    },
     Data {
-        next: u8,
-        last: u8,
+        next: u32,
+        last: u32,
+        offset: u32,
         due: Duration,
     },
+    /// Say that all packets were sent, with J1939-22.
+    Finish(Duration),
 }
 
-/// A message of more than 8 bytes being received.
+/// A message being received with a transport protocol.
 #[derive(Debug)]
 struct Incoming {
     message: J1939Message,
+    kind: Kind,
+    session: u8,
     len: usize,
+    packets: u32,
     /// The last packet of the block.
-    block_end: usize,
+    block_end: u32,
+    /// How far the numbers in the frames are behind those of the packets. `None` until the sender
+    /// has said it, with the extended protocol.
+    offset: Option<u32>,
     /// The most packets that the sender allows in one.
     limit: u8,
     retries: u8,
@@ -150,9 +186,24 @@ struct Incoming {
 
 impl Incoming {
     /// The number of the next packet.
-    fn next(&self) -> usize {
-        self.message.data.len() / PACKET_LEN + 1
+    fn next(&self) -> u32 {
+        let done = self.message.data.len().div_ceil(self.kind.packet_len());
+        u32::try_from(done + 1).unwrap_or(u32::MAX)
     }
+
+    fn is_complete(&self) -> bool {
+        self.message.data.len() == self.len
+    }
+}
+
+/// Which message being received a frame is about.
+#[derive(Debug, Clone, Copy)]
+struct Link {
+    kind: Kind,
+    session: u8,
+    source: u8,
+    destination: Option<u8>,
+    priority: u8,
 }
 
 impl Node {
@@ -173,6 +224,8 @@ impl Node {
             outbox: VecDeque::new(),
             sending: Vec::new(),
             receiving: Vec::new(),
+            fast: BTreeMap::new(),
+            sequences: BTreeMap::new(),
             events: VecDeque::new(),
             next_id: 0,
             last: Last::Other,
@@ -238,30 +291,126 @@ impl Node {
             }
         }
         let id = SendId(self.next_id);
-        if message.data.len() <= 8 {
-            let destination = message.destination;
-            let to = J1939Id::new(message.priority, message.pgn, source, destination)?;
-            self.outbox
-                .extend(frame(to, &message.data).map(|f| (f, Some(id))));
-        } else if message.data.len() <= MAX_LEN {
+        let len = message.data.len();
+        let to = message.destination;
+        // Those that all nodes must understand, whether they know J1939-22 or not
+        let is_basic = message.requested() == Some(Pgn::ADDRESS_CLAIMED);
+        let frame_len = Group::new(message.pgn, []).frame_len() + len;
+        if self.config.fast_packets.contains(&message.pgn) {
+            self.send_fast(id, &message)?;
+        } else if self.config.fd && !is_basic && frame_len <= 64 {
+            self.send_container(id, to, message.priority, &[message.into()])?;
+        } else if len <= 8 {
+            let to = J1939Id::new(message.priority, message.pgn, source, to)?;
+            self.outbox.extend(single(to, &message.data, id));
+        } else {
+            let kind = match to {
+                _ if self.config.fd => Kind::Fd,
+                Some(_) if len > Kind::Classic.max_len() => Kind::Extended,
+                _ => Kind::Classic,
+            };
+            let packets = kind.packet_count(len).ok_or(J1939Error::TooLong)?;
             if message.priority > 7 {
                 return Err(J1939Error::InvalidPriority(message.priority));
             }
             self.sending.push(Outgoing {
                 id,
-                packets: transport::packet_count(message.data.len()),
                 message,
+                kind,
+                packets,
                 state: SendState::Queued,
                 requested: 0,
                 retries: 0,
                 complete: false,
             });
             self.start_queued();
-        } else {
-            return Err(J1939Error::TooLong);
         }
         self.next_id += 1;
         Ok(id)
+    }
+
+    /// Starts sending several parameter groups in one CAN FD frame (J1939-22), to one node, or to
+    /// all with `None`. [`Event::Sent`] or [`Event::SendFailed`] follows.
+    ///
+    /// # Errors
+    ///
+    /// - [`J1939Error::TooLong`] if they need more than 64 bytes. Each needs 4 more than its data.
+    /// - [`J1939Error::InvalidAssurance`], [`J1939Error::InvalidPriority`],
+    ///   [`J1939Error::InvalidDestination`] and [`J1939Error::NoAddress`].
+    pub fn send_groups(
+        &mut self,
+        destination: Option<u8>,
+        priority: u8,
+        groups: &[Group],
+    ) -> Result<SendId, J1939Error> {
+        if destination == Some(NULL_ADDRESS) {
+            return Err(J1939Error::InvalidDestination(NULL_ADDRESS));
+        }
+        let id = SendId(self.next_id);
+        self.send_container(id, destination, priority, groups)?;
+        self.next_id += 1;
+        Ok(id)
+    }
+
+    fn send_container(
+        &mut self,
+        id: SendId,
+        destination: Option<u8>,
+        priority: u8,
+        groups: &[Group],
+    ) -> Result<(), J1939Error> {
+        let source = self.address().ok_or(J1939Error::NoAddress)?;
+        let to = J1939Id::new(priority, Pgn::CONTAINER, source, destination)?;
+        let data = fd::join(groups)?;
+        self.outbox
+            .extend(self.fd_frame(to, &data).map(|frame| Single {
+                frame,
+                id: Some(id),
+                is_last: true,
+            }));
+        Ok(())
+    }
+
+    fn send_fast(&mut self, id: SendId, message: &J1939Message) -> Result<(), J1939Error> {
+        if message.data.len() > fast::MAX_LEN {
+            return Err(J1939Error::TooLong);
+        }
+        let (pgn, priority) = (message.pgn, message.priority);
+        let to = J1939Id::new(priority, pgn, self.address, message.destination)?;
+        let sequence = self.sequences.entry(pgn).or_default();
+        let frames = fast::split(&message.data, *sequence);
+        *sequence = (*sequence + 1) % 8;
+        for data in frames {
+            self.outbox
+                .extend(single(to, &data, id).map(|frame| Single {
+                    is_last: false,
+                    ..frame
+                }));
+        }
+        if let Some(last) = self.outbox.back_mut() {
+            last.is_last = true;
+        }
+        Ok(())
+    }
+
+    fn fd_frame(&self, id: J1939Id, data: &[u8]) -> Option<Frame> {
+        let frame = FdFrame::new(id.to_id(), data).ok()?;
+        Some(frame.with_brs(self.config.brs).into())
+    }
+
+    /// A frame of a transport protocol.
+    fn transport_frame(
+        &self,
+        kind: Kind,
+        pgn: Pgn,
+        destination: Option<u8>,
+        data: &[u8],
+    ) -> Option<Frame> {
+        let id = J1939Id::new(TRANSPORT_PRIORITY, pgn, self.address, destination).ok()?;
+        match kind {
+            Kind::Fd => self.fd_frame(id, data),
+            Kind::Classic | Kind::Extended => frame(id, data),
+        }
     }
 
     /// The next thing that happened.
@@ -285,71 +434,101 @@ impl Node {
             let id = J1939Id::new(6, Pgn::ADDRESS_CLAIMED, source, None).ok()?;
             return frame(id, &self.name.as_raw().to_le_bytes());
         }
-        if let Some((frame, id)) = self.outbox.pop_front() {
+        if let Some(Single { frame, id, is_last }) = self.outbox.pop_front() {
             self.last = id.map_or(Last::Other, Last::Message);
-            self.events.extend(id.map(Event::Sent));
+            self.events.extend(id.filter(|_| is_last).map(Event::Sent));
             return Some(frame);
         }
         let ready = |s: &Outgoing| match s.state {
-            SendState::Announce => true,
-            SendState::Data { due, .. } => due <= now,
+            SendState::Announce | SendState::Offset { .. } => true,
+            SendState::Data { due, .. } | SendState::Finish(due) => due <= now,
             SendState::Queued | SendState::AwaitAnswer(_) => false,
         };
         let index = self.sending.iter().position(ready)?;
         self.transmit_part(index, now)
     }
 
-    /// The next frame of a message of more than 8 bytes.
+    /// The next frame of a message that goes with a transport protocol.
     fn transmit_part(&mut self, index: usize, now: Duration) -> Option<Frame> {
         let interval = self.config.broadcast_interval;
         let session = &mut self.sending[index];
-        let (id, packets) = (session.id, session.packets);
-        let destination = session.message.destination;
+        let (id, kind, packets) = (session.id, session.kind, session.packets);
+        let (destination, pgn) = (session.message.destination, session.message.pgn);
+        // `send` checked the length.
+        let len = u32::try_from(session.message.data.len()).unwrap_or(u32::MAX);
         let after = |interval| now.saturating_add(interval);
-        self.last = Last::Message(id);
-        let (pgn, data) = if let SendState::Data { next, last, .. } = session.state {
-            session.complete |= next == packets;
-            let data = transport::packet(&session.message.data, next);
-            if next < last {
-                let due = if destination.is_none() {
-                    after(interval)
-                } else {
-                    now
-                };
-                session.state = SendState::Data {
-                    next: next + 1,
-                    last,
-                    due,
-                };
-            } else if destination.is_none() {
-                self.finish_send(index, Event::Sent(id));
-            } else {
-                session.state = SendState::AwaitAnswer(after(ANSWER));
-            }
-            (Pgn::TRANSPORT_DATA, data)
+        // The next one to every node has to wait.
+        let next_due = if destination.is_none() {
+            after(interval)
         } else {
-            // `send` checked that it is at most 1785.
-            let len = u16::try_from(session.message.data.len()).unwrap_or(u16::MAX);
-            let control = if destination.is_none() {
+            now
+        };
+        self.last = Last::Message(id);
+        let mut is_sent = false;
+        let control = match session.state {
+            SendState::Data {
+                next, last, offset, ..
+            } => {
+                session.complete |= next == packets;
+                let data = kind.packet(0, &session.message.data, next, offset);
+                session.state = if next < last {
+                    SendState::Data {
+                        next: next + 1,
+                        last,
+                        offset,
+                        due: next_due,
+                    }
+                } else if kind == Kind::Fd && last == packets {
+                    SendState::Finish(next_due)
+                } else {
+                    is_sent = destination.is_none();
+                    SendState::AwaitAnswer(after(ANSWER))
+                };
+                if is_sent {
+                    self.finish_send(index, Event::Sent(id));
+                }
+                return self.transport_frame(kind, kind.data_pgn(), destination, &data);
+            }
+            SendState::Offset { next, last } => {
+                session.state = SendState::Data {
+                    next,
+                    last,
+                    offset: next - 1,
+                    due: now,
+                };
+                Control::Offset {
+                    packets: u8::try_from(last + 1 - next).unwrap_or(u8::MAX),
+                    offset: next - 1,
+                }
+            }
+            SendState::Finish(_) => {
+                is_sent = destination.is_none();
+                session.state = SendState::AwaitAnswer(after(CONFIRMATION));
+                Control::Finished { len, packets }
+            }
+            _ if destination.is_none() => {
                 session.state = SendState::Data {
                     next: 1,
                     last: packets,
-                    due: after(interval),
+                    offset: 0,
+                    due: next_due,
                 };
                 Control::Broadcast { len, packets }
-            } else {
+            }
+            _ => {
                 session.state = SendState::AwaitAnswer(after(ANSWER));
                 Control::RequestToSend {
                     len,
                     packets,
                     limit: 0xFF,
                 }
-            };
-            let pgn = session.message.pgn;
-            (Pgn::TRANSPORT_CONTROL, control.encode(pgn))
+            }
         };
-        let id = J1939Id::new(TRANSPORT_PRIORITY, pgn, self.address, destination).ok()?;
-        frame(id, &data)
+        if is_sent {
+            self.finish_send(index, Event::Sent(id));
+        }
+        let data = control.encode(kind, 0, pgn);
+        self.transport_frame(kind, kind.control_pgn(), destination, &data)
     }
 
     /// Says that the last frame from [`Node::poll_transmit`] could not be sent.
@@ -368,6 +547,7 @@ impl Node {
             Last::Message(id) => {
                 self.events.retain(|e| *e != Event::Sent(id));
                 self.sending.retain(|s| s.id != id);
+                self.outbox.retain(|s| s.id != Some(id));
                 self.start_queued();
                 Some(id)
             }
@@ -377,13 +557,14 @@ impl Node {
 
     /// Takes a received frame. Those that aren't J1939, or for other nodes, are ignored.
     pub fn on_frame(&mut self, frame: &Frame, now: Duration) {
-        let Frame::Data(frame) = frame else {
+        let (raw, data, is_fd) = match frame {
+            Frame::Data(frame) => (frame.id(), frame.data(), false),
+            Frame::Fd(frame) => (frame.id(), frame.data(), true),
+            _ => return,
+        };
+        let Some(id) = J1939Id::from_id(raw) else {
             return;
         };
-        let Some(id) = J1939Id::from_id(frame.id()) else {
-            return;
-        };
-        let data = frame.data();
         if id.pgn() == Pgn::ADDRESS_CLAIMED {
             if let Ok(name) = data.try_into() {
                 self.on_claim(id.source(), Name::from_raw(u64::from_le_bytes(name)), now);
@@ -398,29 +579,93 @@ impl Node {
         if !for_us {
             return;
         }
-        let message = J1939Message {
-            pgn: id.pgn(),
+        // What is for an address that isn't ours yet is for the node that had it before.
+        let ours = id.destination().is_none() || self.claim == Claim::Claimed;
+        if let Some((kind, is_data)) = Kind::of(id.pgn(), is_fd) {
+            if ours {
+                self.on_transport(kind, is_data, id, data, now);
+            }
+            return;
+        }
+        let message = |pgn, data| J1939Message {
+            pgn,
             priority: id.priority(),
             source: id.source(),
             destination: id.destination(),
-            data: data.to_vec(),
+            data,
         };
+        if is_fd && id.pgn() == Pgn::CONTAINER {
+            for group in fd::split(data) {
+                self.on_message(message(group.pgn, group.data), group.assurance, ours, now);
+            }
+        } else if self.config.fast_packets.contains(&id.pgn()) {
+            if ours {
+                self.on_fast(message(id.pgn(), Vec::new()), data, now);
+            }
+        } else {
+            self.on_message(message(id.pgn(), data.to_vec()), None, ours, now);
+        }
+    }
+
+    /// Takes a message that came in one frame.
+    fn on_message(
+        &mut self,
+        message: J1939Message,
+        assurance: Option<Assurance>,
+        ours: bool,
+        now: Duration,
+    ) {
         if message.requested() == Some(Pgn::ADDRESS_CLAIMED) {
             match self.claim {
                 Claim::Waiting(_) | Claim::Claimed => self.announce = Some(now),
                 Claim::Failed => self.announce = Some(self.after_random_delay(now)),
                 Claim::Off => {}
             }
-        } else if id.destination().is_some() && self.claim != Claim::Claimed {
-            // It isn't ours yet, so this is for the node that had it before.
-        } else if id.pgn() == Pgn::TRANSPORT_CONTROL {
-            if let Some((control, pgn)) = Control::decode(data) {
-                self.on_control(id, control, pgn, now);
-            }
-        } else if id.pgn() == Pgn::TRANSPORT_DATA {
-            self.on_data(id, data, now);
-        } else {
+        } else if ours {
+            self.events.push_back(match assurance {
+                Some(assurance) => Event::ReceivedWithAssurance(message, assurance),
+                None => Event::Received(message),
+            });
+        }
+    }
+
+    fn on_fast(&mut self, mut message: J1939Message, data: &[u8], now: Duration) {
+        let key = (message.source, message.destination, message.pgn);
+        let mut current = self.fast.remove(&key).map(|(message, _)| message);
+        let (step, lost) = fast::Unfinished::feed(&mut current, data);
+        if lost {
+            self.events.push_back(Event::ReceiveFailed {
+                source: message.source,
+                pgn: message.pgn,
+                error: J1939Error::Lost,
+            });
+        }
+        if let fast::Step::Complete(data) = step {
+            message.data = data;
             self.events.push_back(Event::Received(message));
+        }
+        if let Some(current) = current {
+            let deadline = now.saturating_add(NEXT_PACKET);
+            self.fast.insert(key, (current, deadline));
+        }
+    }
+
+    fn on_transport(&mut self, kind: Kind, is_data: bool, id: J1939Id, data: &[u8], now: Duration) {
+        let mut link = Link {
+            kind,
+            session: 0,
+            source: id.source(),
+            destination: id.destination(),
+            priority: id.priority(),
+        };
+        if is_data {
+            if let Some((session, number, data)) = kind.split_packet(data) {
+                link.session = session;
+                self.on_data(link, number, data, now);
+            }
+        } else if let Some((control, session, pgn)) = Control::decode(kind, data) {
+            link.session = session;
+            self.on_control(link, control, pgn, now);
         }
     }
 
@@ -436,12 +681,15 @@ impl Node {
         };
         let sending = self.sending.iter().filter_map(|s| match s.state {
             SendState::Queued => None,
-            SendState::Announce => Some(Duration::ZERO),
-            SendState::AwaitAnswer(time) | SendState::Data { due: time, .. } => Some(time),
+            SendState::Announce | SendState::Offset { .. } => Some(Duration::ZERO),
+            SendState::AwaitAnswer(time)
+            | SendState::Finish(time)
+            | SendState::Data { due: time, .. } => Some(time),
         });
         let receiving = self.receiving.iter().map(|r| r.deadline);
         let claims = [self.announce, claim].into_iter().flatten();
-        claims.chain(sending).chain(receiving).min()
+        let fast = self.fast.values().map(|(_, deadline)| *deadline);
+        claims.chain(sending).chain(receiving).chain(fast).min()
     }
 
     /// Completes the claim if nobody objected, and gives up what other nodes took too long
@@ -458,6 +706,18 @@ impl Node {
         while let Some(index) = self.receiving.iter().position(|r| r.deadline <= now) {
             self.abort_reception(index, AbortReason::TIMEOUT, J1939Error::Timeout);
         }
+        let events = &mut self.events;
+        self.fast.retain(|(source, _, pgn), (_, deadline)| {
+            let keep = *deadline > now;
+            if !keep {
+                events.push_back(Event::ReceiveFailed {
+                    source: *source,
+                    pgn: *pgn,
+                    error: J1939Error::Timeout,
+                });
+            }
+            keep
+        });
     }
 
     // Address claiming
@@ -517,11 +777,14 @@ impl Node {
     /// Gives up all messages that depend on the address.
     fn drop_sessions(&mut self) {
         let lost = |id| Event::SendFailed(id, J1939Error::AddressLost);
-        let single = self.outbox.drain(..).filter_map(|(_, id)| id);
-        self.events.extend(single.map(lost));
+        let singles = self.outbox.drain(..).filter(|single| single.is_last);
+        let singles = singles.filter_map(|single| single.id);
+        self.events.extend(singles.map(lost));
         self.events
             .extend(self.sending.drain(..).map(|s| lost(s.id)));
         let events = &mut self.events;
+        self.fast
+            .retain(|(_, destination, _), _| destination.is_none());
         self.receiving.retain(|r| {
             let keep = r.message.destination.is_none();
             if !keep {
@@ -535,30 +798,40 @@ impl Node {
         });
     }
 
-    // Transport protocol
+    // Transport protocols
 
-    fn control(&mut self, destination: u8, control: Control, pgn: Pgn) {
-        let id = J1939Id::new(
-            TRANSPORT_PRIORITY,
-            Pgn::TRANSPORT_CONTROL,
-            self.address,
-            Some(destination),
-        );
-        let frame = id.ok().and_then(|id| frame(id, &control.encode(pgn)));
-        self.outbox.extend(frame.map(|f| (f, None)));
+    fn control(&mut self, link: Link, control: Control, pgn: Pgn) {
+        let data = control.encode(link.kind, link.session, pgn);
+        let frame =
+            self.transport_frame(link.kind, link.kind.control_pgn(), Some(link.source), &data);
+        self.outbox.extend(frame.map(|frame| Single {
+            frame,
+            id: None,
+            is_last: false,
+        }));
     }
 
-    fn on_control(&mut self, id: J1939Id, control: Control, pgn: Pgn, now: Duration) {
-        let source = id.source();
-        let broadcast = id.destination().is_none();
+    fn abort(&mut self, link: Link, reason: AbortReason, pgn: Pgn) {
+        // J1939-22 has only the first ones.
+        let reason = if link.kind == Kind::Fd && reason.0 > 4 {
+            AbortReason::RESOURCES
+        } else {
+            reason
+        };
+        self.control(link, Control::Abort(reason), pgn);
+    }
+
+    fn on_control(&mut self, link: Link, control: Control, pgn: Pgn, now: Duration) {
+        let source = link.source;
+        let broadcast = link.destination.is_none();
         if !broadcast && source > MAX_ADDRESS {
             return; // there is nobody to answer
         }
         match control {
             Control::Broadcast { len, packets } if broadcast => {
-                if is_consistent(len, packets) {
-                    self.interrupt_reception(source, None);
-                    self.start_reception(id, pgn, len.into(), packets, now);
+                if let Some(len) = self.check_announced(link.kind, len, packets) {
+                    self.interrupt_reception(link);
+                    self.start_reception(link, pgn, (len, packets), 0xFF, now);
                 }
             }
             Control::RequestToSend {
@@ -566,49 +839,62 @@ impl Node {
                 packets,
                 limit,
             } if !broadcast => {
-                if !is_consistent(len, packets) {
-                    let too_long = usize::from(len) > MAX_LEN;
-                    let reason = if too_long {
-                        AbortReason::TOO_LONG
-                    } else {
-                        AbortReason::OTHER
+                let Some(checked) = self.check_announced(link.kind, len, packets) else {
+                    let max = match link.kind {
+                        Kind::Classic => Kind::Classic.max_len(),
+                        kind => self.config.max_len.min(kind.max_len()),
                     };
-                    self.control(source, Control::Abort(reason), pgn);
+                    let is_too_long = usize::try_from(len).map_or(true, |len| len > max);
+                    let reason = match link.kind {
+                        _ if !is_too_long => AbortReason::OTHER,
+                        Kind::Classic => AbortReason::TOO_LONG,
+                        _ => AbortReason::RESOURCES,
+                    };
+                    self.abort(link, reason, pgn);
                     return;
-                }
-                let current = self.incoming(source, id.destination());
+                };
+                let current = self.incoming(link);
                 if current.is_some_and(|i| self.receiving[i].message.pgn != pgn) {
-                    self.control(source, Control::Abort(AbortReason::BUSY), pgn);
+                    self.abort(link, AbortReason::BUSY, pgn);
                     return;
                 }
-                self.interrupt_reception(source, id.destination());
+                self.interrupt_reception(link);
                 // 0 makes no sense, so take it for no limit.
                 let limit = if limit == 0 { 0xFF } else { limit };
-                self.start_reception(id, pgn, len.into(), limit, now);
+                self.start_reception(link, pgn, (checked, packets), limit, now);
                 self.ask_for_block(self.receiving.len() - 1, now);
             }
             Control::ClearToSend { packets, next } if !broadcast => {
-                if let Some(index) = self.outgoing(source, pgn) {
+                if let Some(index) = self.outgoing(link, pgn) {
                     self.on_clear_to_send(index, packets, next, now);
                 }
             }
             Control::EndOfMessage { .. } if !broadcast => {
-                if let Some(index) = self.outgoing(source, pgn) {
+                if let Some(index) = self.outgoing(link, pgn) {
                     if self.sending[index].complete {
                         let id = self.sending[index].id;
                         self.finish_send(index, Event::Sent(id));
                     }
                 }
             }
+            Control::Offset { packets, offset } => {
+                if let Some(index) = self.receiving_about(link, pgn) {
+                    self.on_offset(index, packets, offset, now);
+                }
+            }
+            Control::Finished { len, packets } => {
+                if let Some(index) = self.receiving_about(link, pgn) {
+                    self.on_finished(index, len, packets, now);
+                }
+            }
             Control::Abort(reason) if !broadcast => {
                 // Either side can give up, and the frame doesn't say which one did.
                 let error = J1939Error::Aborted(reason);
-                if let Some(index) = self.outgoing(source, pgn) {
+                if let Some(index) = self.outgoing(link, pgn) {
                     let id = self.sending[index].id;
                     self.finish_send(index, Event::SendFailed(id, error));
                 }
-                let incoming = self.incoming(source, id.destination());
-                if let Some(index) = incoming.filter(|&i| self.receiving[i].message.pgn == pgn) {
+                if let Some(index) = self.receiving_about(link, pgn) {
                     self.fail_reception(index, error);
                 }
             }
@@ -616,18 +902,29 @@ impl Node {
         }
     }
 
+    /// The length of a message that another node announces, if that makes sense.
+    fn check_announced(&self, kind: Kind, len: u32, packets: u32) -> Option<usize> {
+        let len = usize::try_from(len).ok()?;
+        let fits = len <= self.config.max_len.max(Kind::Classic.max_len());
+        (fits && kind.packet_count(len) == Some(packets)).then_some(len)
+    }
+
     /// The message being sent to a node, if it is the one an answer is about.
-    fn outgoing(&self, to: u8, pgn: Pgn) -> Option<usize> {
+    fn outgoing(&self, link: Link, pgn: Pgn) -> Option<usize> {
         self.sending.iter().position(|s| {
-            s.message.destination == Some(to)
+            s.message.destination == Some(link.source)
                 && s.message.pgn == pgn
+                && (s.kind, 0) == (link.kind, link.session)
                 && !matches!(s.state, SendState::Queued | SendState::Announce)
         })
     }
 
-    fn on_clear_to_send(&mut self, index: usize, packets: u8, next: u8, now: Duration) {
+    fn on_clear_to_send(&mut self, index: usize, packets: u8, next: u32, now: Duration) {
         let session = &mut self.sending[index];
-        if matches!(session.state, SendState::Data { .. }) {
+        if matches!(
+            session.state,
+            SendState::Data { .. } | SendState::Offset { .. }
+        ) {
             self.abort_send(
                 index,
                 AbortReason::REQUEST_WHILE_SENDING,
@@ -655,10 +952,17 @@ impl Node {
             return;
         }
         session.requested = next;
-        session.state = SendState::Data {
-            next,
-            last: next.saturating_add(packets - 1).min(session.packets),
-            due: now,
+        let last = next.saturating_add(u32::from(packets) - 1);
+        let last = last.min(session.packets);
+        session.state = if session.kind == Kind::Extended {
+            SendState::Offset { next, last }
+        } else {
+            SendState::Data {
+                next,
+                last,
+                offset: 0,
+                due: now,
+            }
         };
     }
 
@@ -672,7 +976,14 @@ impl Node {
         let session = &self.sending[index];
         let (id, pgn) = (session.id, session.message.pgn);
         if let Some(destination) = session.message.destination {
-            self.control(destination, Control::Abort(reason), pgn);
+            let link = Link {
+                kind: session.kind,
+                session: 0,
+                source: destination,
+                destination: None,
+                priority: TRANSPORT_PRIORITY,
+            };
+            self.abort(link, reason, pgn);
         }
         self.finish_send(index, Event::SendFailed(id, error));
     }
@@ -692,98 +1003,169 @@ impl Node {
     }
 
     /// The message being received from a node, to this one or to every node.
-    fn incoming(&self, source: u8, destination: Option<u8>) -> Option<usize> {
-        let key = (source, destination);
-        self.receiving
-            .iter()
-            .position(|r| (r.message.source, r.message.destination) == key)
+    fn incoming(&self, link: Link) -> Option<usize> {
+        self.receiving.iter().position(|r| {
+            (r.kind, r.session) == (link.kind, link.session)
+                && (r.message.source, r.message.destination) == (link.source, link.destination)
+        })
     }
 
-    fn start_reception(&mut self, id: J1939Id, pgn: Pgn, len: usize, limit: u8, now: Duration) {
+    /// The same, if it is about this.
+    fn receiving_about(&self, link: Link, pgn: Pgn) -> Option<usize> {
+        let index = self.incoming(link);
+        index.filter(|&index| self.receiving[index].message.pgn == pgn)
+    }
+
+    fn start_reception(
+        &mut self,
+        link: Link,
+        pgn: Pgn,
+        (len, packets): (usize, u32),
+        limit: u8,
+        now: Duration,
+    ) {
         self.receiving.push(Incoming {
             message: J1939Message {
                 pgn,
-                priority: id.priority(),
-                source: id.source(),
-                destination: id.destination(),
-                data: Vec::with_capacity(len),
+                priority: link.priority,
+                source: link.source,
+                destination: link.destination,
+                // The length is only a claim, so longer ones grow with what comes.
+                data: Vec::with_capacity(len.min(Kind::Classic.max_len())),
             },
+            kind: link.kind,
+            session: link.session,
             len,
-            block_end: transport::packet_count(len).into(),
+            packets,
+            block_end: packets,
+            offset: Some(0),
             limit,
             retries: 0,
             deadline: now.saturating_add(NEXT_PACKET),
         });
     }
 
-    /// Asks for the next packets of a message to this node.
-    #[allow(clippy::cast_possible_truncation)] // packet numbers are at most 255
-    fn ask_for_block(&mut self, index: usize, now: Duration) {
-        let session = &mut self.receiving[index];
-        let next = session.next();
-        let left = usize::from(transport::packet_count(session.len)) + 1 - next;
-        let most = session.limit.min(self.config.packets_per_block);
-        let packets = left.min(most.into());
-        session.block_end = next + packets - 1;
-        session.deadline = now.saturating_add(ANSWER);
-        let (source, pgn) = (session.message.source, session.message.pgn);
-        let control = Control::ClearToSend {
-            packets: packets as u8,
-            next: next as u8,
-        };
-        self.control(source, control, pgn);
+    fn link_of(&self, index: usize) -> Link {
+        let session = &self.receiving[index];
+        Link {
+            kind: session.kind,
+            session: session.session,
+            source: session.message.source,
+            destination: session.message.destination,
+            priority: session.message.priority,
+        }
     }
 
-    fn on_data(&mut self, id: J1939Id, data: &[u8], now: Duration) {
-        let Some(index) = self.incoming(id.source(), id.destination()) else {
+    /// Asks for the next packets of a message to this node.
+    fn ask_for_block(&mut self, index: usize, now: Duration) {
+        let link = self.link_of(index);
+        let session = &mut self.receiving[index];
+        let next = session.next();
+        let left = session.packets + 1 - next;
+        let most = session.limit.min(self.config.packets_per_block);
+        let packets = u8::try_from(left).map_or(most, |left| left.min(most));
+        session.block_end = next + u32::from(packets) - 1;
+        session.offset = (session.kind != Kind::Extended).then_some(0);
+        session.deadline = now.saturating_add(ANSWER);
+        let pgn = session.message.pgn;
+        self.control(link, Control::ClearToSend { packets, next }, pgn);
+    }
+
+    /// Asks again for what is missing, unless that was too often.
+    fn ask_again(&mut self, index: usize, now: Duration) {
+        let session = &mut self.receiving[index];
+        if session.retries < MAX_RETRIES {
+            session.retries += 1;
+            self.ask_for_block(index, now);
+        } else {
+            self.abort_reception(index, AbortReason::TOO_MANY_REQUESTS, J1939Error::Lost);
+        }
+    }
+
+    /// The sender says which packets come next.
+    fn on_offset(&mut self, index: usize, packets: u8, offset: u32, now: Duration) {
+        let session = &mut self.receiving[index];
+        let last = offset.saturating_add(packets.into());
+        let reason = if offset.saturating_add(1) != session.next() {
+            AbortReason::WRONG_OFFSET
+        } else if packets == 0 || last > session.block_end {
+            AbortReason::TOO_MANY_PACKETS
+        } else {
+            session.block_end = last;
+            session.offset = Some(offset);
+            session.deadline = now.saturating_add(NEXT_PACKET);
+            return;
+        };
+        self.abort_reception(index, reason, J1939Error::Lost);
+    }
+
+    /// The sender says that it has sent everything.
+    fn on_finished(&mut self, index: usize, len: u32, packets: u32, now: Duration) {
+        let session = &self.receiving[index];
+        let same = usize::try_from(len) == Ok(session.len) && packets == session.packets;
+        if !same {
+            self.abort_reception(index, AbortReason::RESOURCES, J1939Error::Lost);
+        } else if session.is_complete() {
+            self.finish_reception(index);
+        } else if session.message.destination.is_none() {
+            self.fail_reception(index, J1939Error::Lost);
+        } else {
+            self.ask_again(index, now);
+        }
+    }
+
+    fn on_data(&mut self, link: Link, number: u32, data: &[u8], now: Duration) {
+        let Some(index) = self.incoming(link) else {
             return;
         };
         let session = &mut self.receiving[index];
+        let next = session.next();
         let broadcast = session.message.destination.is_none();
-        let Some((&number, data)) = data.split_first() else {
-            return;
-        };
-        let (number, next) = (usize::from(number), session.next());
-        let wanted = (session.len - session.message.data.len()).min(PACKET_LEN);
+        let missing = session.len - session.message.data.len();
+        let wanted = missing.min(session.kind.packet_len());
+        // Without the offset, what comes is useless, but it still tells where the block ends.
+        let offset = session.offset.unwrap_or(next - 1);
+        let number = number.saturating_add(offset);
         if number < next || number > session.block_end || data.len() < wanted {
             return;
         }
         session.deadline = now.saturating_add(NEXT_PACKET);
-        if number > next {
+        // With J1939-22, the sender says when it has sent all.
+        let says_end = session.kind == Kind::Fd && session.block_end == session.packets;
+        if number > next || session.offset.is_none() {
             if broadcast {
                 self.fail_reception(index, J1939Error::Lost);
-            } else if number == session.block_end {
+            } else if number == session.block_end && !says_end {
                 // Asking earlier would interrupt the sender, which isn't allowed.
-                if session.retries < MAX_RETRIES {
-                    session.retries += 1;
-                    self.ask_for_block(index, now);
-                } else {
-                    let reason = AbortReason::TOO_MANY_REQUESTS;
-                    self.abort_reception(index, reason, J1939Error::Lost);
-                }
+                self.ask_again(index, now);
             }
             return;
         }
         session.message.data.extend(&data[..wanted]);
         session.retries = 0;
-        if session.message.data.len() == session.len {
-            let message = self.receiving.remove(index).message;
-            if !broadcast {
-                let len = message.data.len();
-                let control = Control::EndOfMessage {
-                    len: u16::try_from(len).unwrap_or(u16::MAX),
-                    packets: transport::packet_count(len),
-                };
-                self.control(message.source, control, message.pgn);
+        if session.is_complete() {
+            if session.kind != Kind::Fd {
+                self.finish_reception(index);
             }
-            self.events.push_back(Event::Received(message));
         } else if number == session.block_end {
             self.ask_for_block(index, now);
         }
     }
 
-    fn interrupt_reception(&mut self, source: u8, destination: Option<u8>) {
-        if let Some(index) = self.incoming(source, destination) {
+    fn finish_reception(&mut self, index: usize) {
+        let link = self.link_of(index);
+        let Incoming {
+            message, packets, ..
+        } = self.receiving.remove(index);
+        if message.destination.is_some() {
+            let len = u32::try_from(message.data.len()).unwrap_or(u32::MAX);
+            self.control(link, Control::EndOfMessage { len, packets }, message.pgn);
+        }
+        self.events.push_back(Event::Received(message));
+    }
+
+    fn interrupt_reception(&mut self, link: Link) {
+        if let Some(index) = self.incoming(link) {
             self.fail_reception(index, J1939Error::Interrupted);
         }
     }
@@ -798,18 +1180,22 @@ impl Node {
     }
 
     fn abort_reception(&mut self, index: usize, reason: AbortReason, error: J1939Error) {
-        let message = &self.receiving[index].message;
-        let (source, pgn) = (message.source, message.pgn);
-        if message.destination.is_some() {
-            self.control(source, Control::Abort(reason), pgn);
+        let link = self.link_of(index);
+        let pgn = self.receiving[index].message.pgn;
+        if link.destination.is_some() {
+            self.abort(link, reason, pgn);
         }
         self.fail_reception(index, error);
     }
 }
 
-fn is_consistent(len: u16, packets: u8) -> bool {
-    let len = usize::from(len);
-    (9..=MAX_LEN).contains(&len) && transport::packet_count(len) == packets
+/// A message in one frame.
+fn single(to: J1939Id, data: &[u8], id: SendId) -> Option<Single> {
+    Some(Single {
+        frame: frame(to, data)?,
+        id: Some(id),
+        is_last: true,
+    })
 }
 
 /// `None` never happens: the data has at most 8 bytes.

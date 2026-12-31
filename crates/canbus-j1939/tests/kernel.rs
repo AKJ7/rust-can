@@ -23,7 +23,7 @@ s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 s.bind((sys.argv[1], socket.J1939_NO_NAME, socket.J1939_NO_PGN, 0x90))
 print("ready", flush=True)
 while True:
-    data, ancillary, _, (_, _, pgn, source) = s.recvmsg(2000, 100)
+    data, ancillary, _, (_, _, pgn, source) = s.recvmsg(1 << 20, 100)
     if pgn == 0xEE00 or source == 0x90: # an address claim, or its own
         continue
     kinds = {kind: value for _, kind, value in ancillary}
@@ -107,7 +107,8 @@ fn to_one_node() {
     exchange(
         "j1939a",
         Some(0x90),
-        &[1, 8, 9, 14, 15, 112, 113, 1000, 1785],
+        // The last ones with the extended transport protocol
+        &[1, 8, 9, 14, 15, 112, 113, 1000, 1785, 1786, 5000, 100_000],
     );
 }
 

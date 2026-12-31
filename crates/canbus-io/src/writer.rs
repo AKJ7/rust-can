@@ -8,16 +8,19 @@ use std::path::Path;
 use canbus_core::lin::LinMessage;
 use canbus_core::{Channel, Error, ErrorKind, Listener, Message, Result, Timestamp};
 
-use crate::Format;
 use crate::reader::failed;
 use crate::text::Encoder;
-use crate::{asc, candump, csv, printer, trc};
+#[cfg(feature = "sqlite")]
+use crate::text::NO_LIN;
+use crate::{Entry, Format, TrcVersion};
+use crate::{asc, candump, csv, pcap, printer, trc};
 
 /// How to write a log file.
 #[derive(Debug, Clone, Default)]
 pub struct WriteOptions {
     channels: Vec<(Channel, u32)>,
     level: Option<u32>,
+    pub(crate) trc_version: TrcVersion,
 }
 
 impl WriteOptions {
@@ -31,6 +34,13 @@ impl WriteOptions {
     #[must_use]
     pub fn compression(mut self, level: u32) -> Self {
         self.level = Some(level.min(9));
+        self
+    }
+
+    /// The version of TRC files. The default is 2.1.
+    #[must_use]
+    pub fn trc_version(mut self, version: TrcVersion) -> Self {
+        self.trc_version = version;
         self
     }
 
@@ -143,6 +153,7 @@ enum Body {
         encoder: Box<dyn Encoder>,
         header_written: bool,
     },
+    Pcap(pcap::Writer),
     #[cfg(feature = "blf")]
     Blf(Box<crate::blf::Writer>),
     #[cfg(feature = "mf4")]
@@ -371,6 +382,10 @@ impl LogWriter {
             Format::Trc => Box::new(trc::Writer::new(options)),
             Format::Csv => Box::<csv::Writer>::default(),
             Format::Printer => Box::new(printer::Writer),
+            Format::Pcap | Format::PcapNg => {
+                let writer = pcap::Writer::new(format == Format::PcapNg);
+                return Ok(Self::with_body(Body::Pcap(writer), sink, name));
+            }
             #[cfg(feature = "blf")]
             Format::Blf => {
                 let writer = Box::new(crate::blf::Writer::new(options));
@@ -431,6 +446,7 @@ impl LogWriter {
                     self.out.extend_from_slice(text.as_bytes());
                 })
             }
+            Body::Pcap(writer) => writer.message(&mut self.out, msg),
             #[cfg(feature = "blf")]
             Body::Blf(writer) => writer.message(&mut self.out, msg),
             #[cfg(feature = "mf4")]
@@ -444,20 +460,48 @@ impl LogWriter {
         self.put_result(result)
     }
 
-    /// Writes a LIN message. Only BLF files can hold them, along with CAN messages.
+    /// Writes a message of either kind.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`LogWriter::write`].
+    pub fn write_entry(&mut self, entry: &Entry) -> Result<()> {
+        match entry {
+            Entry::Can(msg) => self.write(msg),
+            Entry::Lin(msg) => self.write_lin(msg),
+        }
+    }
+
+    /// Writes a LIN message. ASC, BLF, MF4 and pcapng files can hold them, along with CAN
+    /// messages, and a pcap file either those or CAN messages. What is kept of errors differs;
+    /// see [the crate](crate#what-the-formats-keep).
     ///
     /// # Errors
     ///
     /// Those of [`LogWriter::write`].
     pub fn write_lin(&mut self, msg: &LinMessage) -> Result<()> {
         let result = match &mut self.body {
+            Body::Text {
+                encoder,
+                header_written,
+            } => {
+                let mut text = String::new();
+                if !*header_written {
+                    encoder.header(&mut text, Some(msg.timestamp.as_nanos()));
+                }
+                encoder.lin_message(&mut text, msg).map(|()| {
+                    *header_written = true;
+                    self.out.extend_from_slice(text.as_bytes());
+                })
+            }
+            Body::Pcap(writer) => writer.lin_message(&mut self.out, msg),
             #[cfg(feature = "blf")]
             Body::Blf(writer) => writer.lin_message(&mut self.out, msg),
-            #[allow(unreachable_patterns)] // depends on the features
-            _ => Err("only BLF files hold LIN messages"),
+            #[cfg(feature = "mf4")]
+            Body::Mf4(writer) => writer.lin_message(&mut self.out, msg),
+            #[cfg(feature = "sqlite")]
+            Body::Sqlite(_) => Err(NO_LIN),
         };
-        // Not used without BLF.
-        let _ = msg;
         self.put_result(result)
     }
 
@@ -529,7 +573,7 @@ impl LogWriter {
     /// About how large the file is so far, in bytes. For a `.gz` file, before compression.
     pub fn size(&self) -> u64 {
         match &self.body {
-            Body::Text { .. } => self.written,
+            Body::Text { .. } | Body::Pcap(_) => self.written,
             #[cfg(feature = "blf")]
             Body::Blf(writer) => self.written + writer.pending() as u64,
             #[cfg(feature = "mf4")]
@@ -569,6 +613,10 @@ impl LogWriter {
                 }
                 encoder.footer(&mut text);
                 self.out.extend_from_slice(text.as_bytes());
+                self.put()
+            }
+            Body::Pcap(writer) => {
+                writer.finish(&mut self.out);
                 self.put()
             }
             #[cfg(feature = "blf")]
@@ -639,7 +687,7 @@ pub(crate) fn no_gz() -> Error {
 }
 
 /// Refuses a file that can't be written.
-fn check_file(format: Format, compressed: bool) -> Result<()> {
+pub(crate) fn check_file(format: Format, compressed: bool) -> Result<()> {
     if compressed && !cfg!(feature = "gz") {
         return Err(no_gz());
     }

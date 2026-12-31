@@ -24,7 +24,7 @@ mod write;
 
 use canbus_core::{
     DataFrame, Direction, Error, ErrorClass, ErrorFrame, ErrorKind, FdFrame, Frame, Message,
-    RemoteFrame, Result, Timestamp, TimestampSource, frame::dlc_to_len,
+    RemoteFrame, Result, Timestamp, TimestampSource, XlFrame, frame::dlc_to_len,
 };
 use chrono::{DateTime, Datelike as _, NaiveDate, Timelike as _};
 
@@ -53,6 +53,10 @@ const CAN_FD_MESSAGE: u32 = 100;
 const CAN_FD_MESSAGE_64: u32 = 101;
 const CAN_FD_ERROR_64: u32 = 104;
 
+/// A frame on a channel with CAN XL, which can also be one of CAN FD or a classic one. Its
+/// layout is from Wireshark's `blf.h`.
+const CAN_XL: u32 = 139;
+
 const NOT_COMPRESSED: u16 = 0;
 const ZLIB: u16 = 2;
 
@@ -73,6 +77,12 @@ const FD64_BRS: u32 = 0x2000;
 const FD64_ESI: u32 = 0x4000;
 /// The size of the fixed part of a `CAN_FD_MESSAGE_64`, which the data follows.
 const FD64_SIZE: usize = 40;
+
+/// The size of the fixed part of a `CAN_XL`, which the data follows.
+const XL_SIZE: usize = 104;
+const XL_XLF: u32 = 0x40_0000;
+const XL_RRS: u32 = 0x80_0000;
+const XL_SEC: u32 = 0x100_0000;
 
 /// The start of 1990, in nanoseconds. Earlier start times are not written, as in
 /// python-can.
@@ -236,6 +246,7 @@ impl<'a> Object<'a> {
             CAN_MESSAGE | CAN_MESSAGE2 => self.classic(),
             CAN_FD_MESSAGE => self.fd(),
             CAN_FD_MESSAGE_64 => self.fd_64(),
+            CAN_XL => self.xl(),
             CAN_ERROR | CAN_ERROR_EXT => {
                 Ok(u16_at(self.data, 0).map(|channel| (channel, false, bus_error())))
             }
@@ -329,6 +340,43 @@ impl<'a> Object<'a> {
         padded[..present.len()].copy_from_slice(present);
         let frame = frame(id, dlc, kind, &padded[..valid])?;
         Ok(Some((u16::from(channel), tx, frame)))
+    }
+}
+
+impl Object<'_> {
+    fn xl(&self) -> Parsed {
+        let (Some(head), Some(bytes)) = (self.data.get(..XL_SIZE), self.data.get(XL_SIZE..)) else {
+            return Ok(None);
+        };
+        let channel = u16::from(head[0]);
+        let tx = head[2] != 0;
+        let number = |at| u32_at(head, at).unwrap_or_default();
+        let (id, flags) = (number(12), number(48));
+        let len = usize::from(u16_at(head, 20).unwrap_or_default());
+        let Some(bytes) = bytes.get(..len) else {
+            return Ok(None);
+        };
+        if flags & XL_XLF == 0 {
+            // The flags are those of CAN_FD_MESSAGE_64.
+            let kind = Kind {
+                remote: flags & FD64_REMOTE != 0,
+                fd: flags & FD64_EDL != 0,
+                brs: flags & FD64_BRS != 0,
+                esi: flags & FD64_ESI != 0,
+            };
+            let extended = if id & ID_MASK > 0x7FF { ID_EXTENDED } else { 0 };
+            let dlc = u8::try_from(u16_at(head, 18).unwrap_or_default()).unwrap_or(u8::MAX);
+            return Ok(Some((channel, tx, frame(id | extended, dlc, kind, bytes)?)));
+        }
+        #[allow(clippy::cast_possible_truncation)] // 11 bits
+        let priority = (id & 0x7FF) as u16;
+        let frame = XlFrame::new(priority, bytes)?
+            .with_sdt(head[16])
+            .with_vcid(head[26])
+            .with_af(number(28))
+            .with_sec(flags & XL_SEC != 0)
+            .with_rrs(flags & XL_RRS != 0);
+        Ok(Some((channel, tx, frame.into())))
     }
 }
 

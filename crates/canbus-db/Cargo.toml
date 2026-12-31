@@ -1,6 +1,6 @@
 [package]
 name = "rust-can-db"
-description = "Signal databases for the rust-can crate: DBC, ARXML, KCD, SYM and DBF"
+description = "Signal databases for the rust-can crate: DBC, ARXML, KCD, SYM, DBF and LDF"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,6 +21,8 @@ all-features = true
 default = []
 # Restbus, which sends the messages of a database on a bus
 restbus = ["dep:canbus"]
+# Schedules of LDF files that a LIN master can run
+lin = ["dep:canbus", "canbus?/lin"]
 
 [dependencies]
 canbus = { workspace = true, optional = true }
@@ -30,12 +32,16 @@ encoding_rs.workspace = true
 roxmltree.workspace = true
 
 [dev-dependencies]
-canbus = { workspace = true, features = ["virtual"] }
+canbus = { workspace = true, features = ["virtual", "lin"] }
 proptest.workspace = true
 
 [[test]]
 name = "restbus"
 required-features = ["restbus"]
+
+[[test]]
+name = "lin"
+required-features = ["lin"]
 
 [lints]
 workspace = true

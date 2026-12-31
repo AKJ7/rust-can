@@ -2,7 +2,10 @@
 
 use std::borrow::Cow;
 
+use canbus_core::lin::LinMessage;
 use canbus_core::{Direction, Error, Frame, Id, IdExt as _, Message, id};
+
+use crate::Entry;
 
 /// Why a line gave no message.
 #[derive(Debug)]
@@ -26,7 +29,9 @@ impl From<canbus_core::FrameError> for LineError {
 }
 
 /// What a line holds. `None` for lines that are no messages, such as comments.
-pub(crate) type Line = Result<Option<Message>, LineError>;
+pub(crate) type Line = Result<Option<Entry>, LineError>;
+
+pub(crate) const NO_LIN: &str = "only ASC, BLF, MF4, pcap and pcapng files hold LIN messages";
 
 /// Reads one format, line by line.
 pub(crate) trait Decoder: Send {
@@ -38,12 +43,24 @@ pub(crate) trait Decoder: Send {
     fn start(&self) -> u64 {
         0
     }
+
+    /// Whether lines can be passed over once the first message was read, as the meaning of a
+    /// line doesn't depend on those between them.
+    fn can_jump(&self) -> bool {
+        false
+    }
 }
 
 /// Writes one format.
 pub(crate) trait Encoder: Send {
     /// Adds a message, unless the format can't hold it: then the error says why.
     fn message(&mut self, out: &mut String, msg: &Message) -> Result<(), &'static str>;
+
+    /// The same for a LIN message.
+    fn lin_message(&mut self, out: &mut String, msg: &LinMessage) -> Result<(), &'static str> {
+        let _ = (out, msg);
+        Err(NO_LIN)
+    }
 
     /// Adds text that is no message.
     fn event(&mut self, out: &mut String, time: u64, text: &str) -> Result<(), &'static str> {
@@ -128,8 +145,8 @@ pub(crate) fn raw_id(frame: &Frame) -> (u32, bool) {
         .map_or((0, false), |id| (id.as_raw(), id.is_extended()))
 }
 
-pub(crate) fn direction(msg: &Message) -> &'static str {
-    match msg.direction {
+pub(crate) fn direction(direction: Direction) -> &'static str {
+    match direction {
         Direction::Rx => "Rx",
         Direction::Tx => "Tx",
     }

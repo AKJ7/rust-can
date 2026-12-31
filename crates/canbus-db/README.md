@@ -1,7 +1,7 @@
 # rust-can-db
 
 Signal databases for [`rust-can`](https://crates.io/crates/rust-can): what the bits of each
-message mean, from DBC, ARXML, KCD, SYM and DBF files. In code, the crate is called `canbus_db`.
+message mean, from DBC, ARXML, KCD, SYM and DBF files, and LDF files for LIN. In code, the crate is called `canbus_db`.
 
 ```rust
 use canbus_db::Database;
@@ -40,6 +40,7 @@ while log.read_batch(&mut batch, 10_000)? > 0 {
 | KCD | Kayak | |
 | SYM | PEAK | from version 6.0 on |
 | DBF | BUSMASTER | |
+| LDF | LIN 1.3 to 2.2, SAE J2602 and ISO 17987 | also written: see below |
 
 Many files have mistakes. The first one is an error, or with `LoadOptions::with_lenient`, what is
 wrong is left out and `Database::warnings` lists it. The encoding of the text is found out, or
@@ -50,6 +51,18 @@ and write that with `to_dbc`, which also says what a DBC file can't hold.
 
 If two messages have the same identifier, frames are decoded as the first. `Contents::retain_bus`
 picks one of several buses.
+
+## LIN
+
+`Ldf` has all that is in a LIN description file: nodes, frames, signals, encodings and schedules. It
+decodes and encodes, can be changed, and is written with `to_text`. With the feature `lin`, a master
+runs its schedules:
+
+```rust
+let ldf = Ldf::open("door.ldf")?;
+let task = ldf.schedule("Normal")?.run(&bus)?;
+task.update(&ldf.encode("WindowControl", &[("Direction", "up")])?)?;
+```
 
 ## Restbus
 

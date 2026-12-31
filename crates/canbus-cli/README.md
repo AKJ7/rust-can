@@ -33,14 +33,17 @@ can completions bash > /etc/bash_completion.d/can
   other programs. Vendors' libraries are loaded in processes of their own, so one that
   crashes does no harm.
 - **Log files** have the format that their extension says: `.blf`, `.asc`, `.log`
-  (candump), `.trc`, `.csv`, `.mf4`, `.db` (SQLite) or `.txt`. The text formats can be compressed with `.gz`.
-- **`can logger`** starts a new file by size (`--file-size`) or time (`--file-time`).
-- **`can player`** can go faster (`--speed 10`), repeat (`--loop`), and shorten long pauses
-  (`--skip 5`).
+  (candump), `.trc`, `.csv`, `.mf4`, `.db` (SQLite), `.pcap`, `.pcapng` (Wireshark) or `.txt`. The text
+  formats can be compressed with `.gz`. `--trc-version` picks the version of TRC files.
+- **`can logger`** starts a new file by size (`--file-size`) or time (`--file-time`). With
+  `--trigger 7E8`, it only writes what surrounds each message with that identifier, by default 10 seconds
+  before it and after it (`--before`, `--after`). `--trigger error` does so for error frames.
+- **`can player`** can go faster (`--speed 10`), repeat (`--loop`), shorten long pauses
+  (`--skip 5`), and start later (`--from 60`).
 - **`can viewer`** shows a row per identifier. `t` switches to a list of all messages,
   `space` pauses, and `q` quits. With `--database`, it shows values, and `d` switches back to
   bytes.
-- **Databases** can be `.dbc`, `.arxml`, `.kcd`, `.sym` or `.dbf` files. `--lenient` leaves out what
+- **Databases** can be `.dbc`, `.arxml`, `.kcd`, `.sym`, `.dbf` or `.ldf` files. `--lenient` leaves out what
   is wrong in them, `--bus-name` picks one of several buses, and `--j1939` finds messages by their
   parameter group even if the file doesn't say that it is for J1939.
 - **`--decode`** in `can viewer`, `can logger` (when it prints) and `can logconvert` (to CSV) says

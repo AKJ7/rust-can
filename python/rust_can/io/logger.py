@@ -12,6 +12,8 @@ from ._formats import (
     CanutilsLogWriter,
     CSVWriter,
     MF4Writer,
+    PcapNgWriter,
+    PcapWriter,
     TRCWriter,
 )
 from .generic import BinaryIOMessageWriter, MessageWriter
@@ -28,6 +30,8 @@ MESSAGE_WRITERS: dict[str, type[MessageWriter]] = {
     ".db": SqliteWriter,
     ".log": CanutilsLogWriter,
     ".mf4": MF4Writer,
+    ".pcap": PcapWriter,
+    ".pcapng": PcapNgWriter,
     ".trc": TRCWriter,
     ".txt": Printer,
 }

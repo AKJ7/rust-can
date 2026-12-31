@@ -29,7 +29,7 @@ pub(crate) struct Args {
     #[arg(long)]
     trace: bool,
 
-    /// Show the values that messages have by this database: a dbc, arxml, kcd, sym or dbf file
+    /// Show the values that messages have by this database: a dbc, arxml, kcd, sym, dbf or ldf file
     #[arg(long, value_name = "FILE")]
     database: Option<PathBuf>,
 

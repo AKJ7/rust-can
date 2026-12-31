@@ -33,6 +33,8 @@ kw1281 = []
 gmlan = []
 # OBD-II, SAE J1979 (canbus_uds::obd)
 obd = []
+# LIN's transport protocol, and the configuration of its nodes (canbus_uds::lin)
+lin = ["std"]
 
 [dependencies]
 bitflags.workspace = true
@@ -40,7 +42,7 @@ canbus-core.workspace = true
 canbus-isotp.workspace = true
 
 [dev-dependencies]
-canbus = { workspace = true, features = ["virtual", "socketcan", "elm327", "elm327_vpw", "elm327_kline"] }
+canbus = { workspace = true, features = ["virtual", "socketcan", "elm327", "elm327_vpw", "elm327_kline", "lin"] }
 proptest.workspace = true
 
 [[test]]
@@ -50,6 +52,10 @@ required-features = ["std", "kwp", "tp20", "kw1281", "gmlan"]
 [[test]]
 name = "decode"
 required-features = ["decode", "kwp", "tp20", "kw1281", "gmlan", "obd"]
+
+[[test]]
+name = "lin"
+required-features = ["lin"]
 
 [[test]]
 name = "obd"
