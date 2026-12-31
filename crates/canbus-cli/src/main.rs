@@ -10,8 +10,10 @@ mod detect;
 mod hwtest;
 mod logconvert;
 mod logger;
+mod obd;
 mod output;
 mod player;
+mod protocols;
 mod send;
 mod viewer;
 
@@ -57,6 +59,8 @@ enum Command {
     Detect(detect::DetectArgs),
     /// Show which interfaces can work here, and with which libraries
     Check(detect::CheckArgs),
+    /// Ask a car for its fault codes, values and tests (OBD-II)
+    Obd(obd::Args),
     /// Test two adapters that are on one cable, and write a report
     Hwtest(hwtest::Args),
     #[command(name = detect::ANSWER, hide = true)]
@@ -94,6 +98,7 @@ fn run(cli: Cli, env: &Env) -> Result<()> {
             detect::check(&args, env);
             Ok(())
         }
+        Command::Obd(args) => obd::run(&args, env),
         Command::Hwtest(args) => hwtest::run(&args, env),
         Command::Answer { question } => {
             canbus::detect::Isolation::serve(&question);

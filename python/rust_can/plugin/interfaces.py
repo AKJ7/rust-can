@@ -99,6 +99,12 @@ class RustKvaserLinBus(RustBus):
     _name = "kvaser_lin"
 
 
+class RustKvaserMacBus(RustBus):
+    """The interface `rust_kvaser_mac`."""
+
+    _name = "kvaser_mac"
+
+
 class RustNeousysBus(RustBus):
     """The interface `rust_neousys`."""
 

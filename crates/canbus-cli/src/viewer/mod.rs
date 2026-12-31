@@ -14,6 +14,7 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, Ke
 use crate::bus_args::BusArgs;
 use crate::database::LoadArgs;
 use crate::output::Env;
+use crate::protocols::ProtocolArgs;
 use model::Model;
 
 /// How long to wait for a key before the screen is drawn again.
@@ -21,7 +22,7 @@ const FRAME: Duration = Duration::from_millis(50);
 
 /// Keys: q quits, space pauses, t switches between the table and a list of all messages, s
 /// sorts by identifier or by first appearance, c clears, and the arrow keys scroll. With a
-/// database, d switches between values and bytes.
+/// database or protocols, d switches between their texts and bytes.
 #[derive(Debug, clap::Args)]
 pub(crate) struct Args {
     /// Start with the list of all messages
@@ -34,6 +35,9 @@ pub(crate) struct Args {
 
     #[command(flatten)]
     load: LoadArgs,
+
+    #[command(flatten)]
+    protocols: ProtocolArgs,
 
     #[command(flatten)]
     bus: BusArgs,
@@ -53,6 +57,9 @@ pub(crate) fn run(args: &Args, env: &Env) -> Result<()> {
     let mut model = Model::new(format!("{} {}", info.interface, info.channel));
     if let Some(db) = db {
         model.set_database(db);
+    }
+    if let Some(decoders) = args.protocols.decoders() {
+        model.set_decoders(decoders);
     }
     if args.trace {
         model.toggle_trace();
@@ -236,6 +243,27 @@ mod tests {
         key(&mut model, KeyCode::Char('d'));
         key(&mut model, KeyCode::Char('t'));
         assert!(rows(&mut model)[0].ends_with(" Engine: Speed=1500 rpm, Load=7 %"));
+    }
+
+    #[test]
+    fn protocols() {
+        let decoder = canbus_isotp::IsoTpDecoder::new().carrying(canbus_uds::UdsDecoder::new());
+        let mut model = Model::new("virtual test".into());
+        model.set_decoders(canbus::Decoders::new().with(decoder));
+        let now = Instant::now();
+        key(&mut model, KeyCode::Char('t'));
+        model.add(msg(0x7E8, 0, &[0x10, 8, 0x62, 0xF1, 0x90, 1, 2, 3]), now);
+        // The rest comes during a pause, and isn't missing afterwards.
+        key(&mut model, KeyCode::Char(' '));
+        model.add(msg(0x7E8, 1, &[0x21, 4, 5]), now);
+        key(&mut model, KeyCode::Char(' '));
+        model.add(msg(0x7E0, 2, &[3, 0x22, 0xF1, 0x90]), now);
+        let rows = lines(&draw(&mut model, now));
+        assert!(rows[2].ends_with(" ISO-TP FF (total 8 B)"), "{rows:?}");
+        let end = " ISO-TP SF (3 B): 22 F1 90 | UDS ReadDataByIdenti";
+        assert!(rows[3].contains(end), "{rows:?}");
+        key(&mut model, KeyCode::Char('d'));
+        assert!(lines(&draw(&mut model, now))[3].ends_with(" 03 22 F1 90"));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! - [`Node`] is the protocol alone, without a bus, a clock or threads, for async programs
 //!   and firmware.
 //! - [`J1939Id`] and [`Pgn`] take identifiers apart, for example those in a log file.
+//! - [`J1939Decoder`] reads what others send, for tools that show or record traffic.
 //!
 //! ```
 //! # #[cfg(feature = "std")] {
@@ -35,6 +36,7 @@
 //! # Features
 //!
 //! - `std` (default): [`J1939`]. Without it, the crate is `no_std` and needs `alloc`.
+//! - `decode`: [`J1939Decoder`].
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![no_std]
@@ -45,6 +47,8 @@ extern crate alloc;
 extern crate std;
 
 mod config;
+#[cfg(feature = "decode")]
+mod decode;
 mod error;
 mod id;
 mod message;
@@ -55,6 +59,8 @@ mod socket;
 mod transport;
 
 pub use config::Config;
+#[cfg(feature = "decode")]
+pub use decode::J1939Decoder;
 pub use error::{AbortReason, J1939Error};
 pub use id::{GLOBAL_ADDRESS, J1939Id, NULL_ADDRESS, Pgn};
 pub use message::J1939Message;

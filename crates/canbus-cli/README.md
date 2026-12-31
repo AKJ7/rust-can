@@ -16,6 +16,9 @@ can logconvert in.trc out.blf
 can logconvert in.blf out.csv --database car.dbc   # a row for each value
 can decode car.dbc drive.blf                       # what the messages mean
 can decode car.dbc -i socketcan -c can0 --only EngineData.EngineSpeed
+can obd -i elm327 -c /dev/ttyUSB0                  # a car's fault codes, values and tests
+can viewer -i pcan -c PCAN_USBBUS1 --decode uds    # what messages mean in a protocol
+can logconvert in.blf out.csv --decode j1939       # a row for each message
 can hwtest pcan:PCAN_USBBUS1@500k socketcan:can0@500k --report report.json
 can completions bash > /etc/bash_completion.d/can
 ```
@@ -40,6 +43,12 @@ can completions bash > /etc/bash_completion.d/can
 - **Databases** can be `.dbc`, `.arxml`, `.kcd`, `.sym` or `.dbf` files. `--lenient` leaves out what
   is wrong in them, `--bus-name` picks one of several buses, and `--j1939` finds messages by their
   parameter group even if the file doesn't say that it is for J1939.
+- **`--decode`** in `can viewer`, `can logger` (when it prints) and `can logconvert` (to CSV) says
+  what messages mean in a protocol: `isotp`, `uds`, `kwp`, `obd`, `tp20`, `kw1281`, `kline`, `gmlan`,
+  `j1939` or `canopen`. It can be given several times. A protocol can look like another, so name the
+  identifiers if you know them: `--decode uds:7E0,7E8`.
+- **`can obd`** asks a car what every car has to answer, on CAN, or with `-i elm327_vpw`,
+  `elm327_kline` or `kline_raw` on the buses before it. `--clear` clears the fault codes.
 - **`can hwtest`** tests two adapters on one terminated cable with nothing else on it: frames of
   every kind and length both ways, loss at 50 % and 90 % load, timestamps, own messages,
   listen-only, filters and periodic sending. What an adapter can't do is skipped, and it says
@@ -56,3 +65,6 @@ that are built for each release. Of the two for Linux, `musl` runs everywhere, b
 load vendors' libraries, which `pcan`, `kvaser` and others need. `gnu` can, and needs the glibc of a
 system that isn't older than the one it was built on. Keep `rust-can-bridge32.exe` next to
 `can.exe` on Windows: it runs 32-bit J2534 and RP1210 drivers.
+
+Bluetooth Low Energy, for `-i elm327 -c "ble://OBDLink CX"`, isn't in the binaries. Install with
+`--features ble`, which needs libdbus's development files on Linux, or `--features ble_vendored`.

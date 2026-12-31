@@ -138,7 +138,16 @@ pub(super) struct Driver(&'static CanLib);
 
 impl Driver {
     pub(super) fn load(path: Option<&Path>) -> Result<Self> {
-        let lib = CanLib::load(path)?;
+        let lib = CanLib::load(path).map_err(|e| {
+            if cfg!(target_os = "macos") {
+                let message = format!(
+                    "{}. Kvaser has no CANlib for macOS; use the interface `kvaser_mac`",
+                    e.message()
+                );
+                return crate::Error::new(e.kind(), message);
+            }
+            e
+        })?;
         // SAFETY: takes nothing. Only the first call does anything.
         unsafe { (lib.canInitializeLibrary)() };
         Ok(Self(lib))

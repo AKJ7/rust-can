@@ -95,7 +95,7 @@ jobs:
             cargo +stable test --locked -p "sim-$backend" | tee "status/$backend.simulated.log"
           done
           cargo +stable test --locked -p sim-ixxat -p sim-ixxat2 | tee status/ixxat.simulated.log
-          for test in j2534=j2534 rp1210=rp1210 plin=plin kvaser_lin=kvaser-lin \
+          for test in j2534=j2534 rp1210=rp1210 plin=plin kvaser_mac=maccan kvaser_lin=kvaser-lin \
             vector_lin=vector-lin tosun_lin=tosun; do
             cargo +stable test --locked -p "sim-${test#*=}" \
               | tee "status/${test%%=*}.simulated.log"
@@ -129,9 +129,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: pip install python-can==4.6.1 asammdf==8.8.27 msgpack canopen==2.4.1 udsoncan==1.26.1 cantools==45.0.0
+      - run: pip install python-can==4.6.1 asammdf==8.8.27 msgpack dbus-fast==5.2.0 canopen==2.4.1 udsoncan==1.26.1 cantools==45.0.0
       - run: tools/check_logs.py check
       - run: CANBUS_TEST_PYTHON=$(command -v python) cargo test --locked -p rust-can --test udp_multicast python_can
+      - name: Bluetooth Low Energy, with a simulated BlueZ
+        run: |
+          export CANBUS_TEST_PYTHON=$(command -v python)
+          cargo test --locked -p rust-can --features ble_vendored --lib --test legacy bluez
       - run: CANBUS_TEST_PYTHON=$(command -v python) cargo test --locked -p rust-can-canopen --test python
       - run: CANBUS_TEST_PYTHON=$(command -v python) cargo test --locked -p rust-can-uds --test python
       - run: CANBUS_TEST_PYTHON=$(command -v python) cargo test --locked -p rust-can-db --test python

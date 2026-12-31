@@ -29,6 +29,33 @@ for dtc in ecu.read_dtcs(StatusMask::CONFIRMED)? {
   transport, a clock or threads, for async programs and firmware. Without the default `std`
   feature the crate is `no_std` (it needs `alloc`).
 
+## Other protocols
+
+Each is a feature, and a module of the same name:
+
+| Feature | What | Vehicles |
+| --- | --- | --- |
+| `obd` | OBD-II (SAE J1979, also J1979-2): values with units, fault codes, tests, VIN | every car |
+| `kwp` | KWP2000 (ISO 14230-3), over K-Line, ISO-TP or TP 2.0 | of about 1996 to 2011 |
+| `tp20` | TP 2.0, the VW group's transport protocol on CAN | of about 2000 to 2011 |
+| `kw1281` | KW1281, the VW group's protocol before KWP2000 | of about 1995 to 2005 |
+| `gmlan` | GMLAN diagnostics (GMW3110) | of GM, of about 2004 to 2016 |
+| `decode` | Decoders of all these and UDS, for traffic between others | |
+
+```rust
+use canbus_uds::kwp::{DtcGroup, KLine, KwpClient};
+use canbus_uds::tp20::Tp20;
+
+let engine = KwpClient::new(Tp20::connect(bus, 0x01)?); // a VW's engine, on CAN
+let engine = KwpClient::new(KLine::new(kline_bus, 0x10)?); // or on a K-Line
+for dtc in engine.dtcs(DtcGroup::All)? {
+    println!("{:05} {}", dtc.code, dtc.sae()); // VW's number, or the usual P0420
+}
+```
+
+Some of these have no public specification. The documentation of each module names its sources, and
+says what is a guess. None of them has been tried on a real vehicle.
+
 What only a manufacturer knows is not in it: keys for security access, signatures and the
 meaning of data come from functions that you write.
 

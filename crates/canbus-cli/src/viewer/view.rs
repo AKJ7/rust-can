@@ -7,11 +7,11 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style, Stylize as _};
 use ratatui::text::{Line, Span};
 
-use super::model::{Model, Row};
+use super::model::{Model, Row, Seen};
 use crate::output::count;
 
 const KEYS: &str = "q quit  space pause  t table/list  s sort  c clear  ↑↓ scroll";
-const DATABASE_KEYS: &str = "  d values/bytes  ←→ move";
+const TEXT_KEYS: &str = "  d values/bytes  ←→ move";
 
 pub(super) fn draw(frame: &mut ratatui::Frame<'_>, model: &Model, now: Instant) {
     let [title, header, body, footer] = Layout::vertical([
@@ -41,7 +41,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, model: &Model, now: Instant) 
     let height = usize::from(body.height);
     let (columns, lines): (String, Vec<Line<'_>>) = if model.trace {
         let columns = format!("{:>12} {:>8} {:<8} {:>3} DATA", "TIME", "ID", "TYPE", "LEN");
-        let line = |msg| trace_line(model, msg);
+        let line = |seen| trace_line(model, seen);
         (columns, model.visible_messages(height).map(line).collect())
     } else {
         let columns = format!(
@@ -58,8 +58,8 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, model: &Model, now: Instant) 
     frame.render_widget(Line::styled(columns, heading), header);
     frame.render_widget(ratatui::text::Text::from(lines), body);
     let mut keys = Line::from(KEYS).dim();
-    if model.db.is_some() {
-        keys.push_span(DATABASE_KEYS);
+    if model.has_texts() {
+        keys.push_span(TEXT_KEYS);
     }
     frame.render_widget(keys, footer);
 }
@@ -106,7 +106,7 @@ fn data(frame: &Frame) -> String {
 }
 
 fn table_line(model: &Model, row: &Row, now: Instant) -> Line<'static> {
-    let msg = &row.last;
+    let msg = &row.last.msg;
     let period = row
         .period
         .map(|p| format!("{:.1}", p.as_secs_f64() * 1000.0))
@@ -121,7 +121,7 @@ fn table_line(model: &Model, row: &Row, now: Instant) -> Line<'static> {
     ))];
     if matches!(msg.frame, Frame::Error(_)) {
         spans.push(data(&msg.frame).red());
-    } else if let Some(values) = model.decoded(&msg.frame) {
+    } else if let Some(values) = model.decoded(&row.last) {
         spans.push(values.into());
     } else {
         for (i, byte) in msg.frame.data().iter().enumerate() {
@@ -137,7 +137,8 @@ fn table_line(model: &Model, row: &Row, now: Instant) -> Line<'static> {
     Line::from(spans)
 }
 
-fn trace_line(model: &Model, msg: &Message) -> Line<'static> {
+fn trace_line(model: &Model, seen: &Seen) -> Line<'static> {
+    let msg = &seen.msg;
     let since = model
         .start
         .and_then(|start| msg.timestamp.duration_since(start))
@@ -148,8 +149,6 @@ fn trace_line(model: &Model, msg: &Message) -> Line<'static> {
         id(&msg.frame),
         kind(msg),
         len(&msg.frame),
-        model
-            .decoded(&msg.frame)
-            .unwrap_or_else(|| data(&msg.frame))
+        model.decoded(seen).unwrap_or_else(|| data(&msg.frame))
     ))
 }

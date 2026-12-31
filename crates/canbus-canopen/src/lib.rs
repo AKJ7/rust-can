@@ -7,6 +7,7 @@
 //! - [`Master`] and [`Node`] are the two sides of the protocol alone, without a bus, a
 //!   clock or threads, for async programs and firmware.
 //! - [`ObjectDictionary`] has a device's objects. [`Eds`] reads and writes them as files.
+//! - [`CanOpenDecoder`] reads what others send, for tools that show or record traffic.
 //!
 //! ```
 //! # #[cfg(feature = "std")] {
@@ -42,6 +43,7 @@
 //! # Features
 //!
 //! - `std` (default): [`Network`]. Without it, the crate is `no_std` and needs `alloc`.
+//! - `decode`: [`CanOpenDecoder`].
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![no_std]
@@ -52,6 +54,8 @@ extern crate alloc;
 extern crate std;
 
 mod data;
+#[cfg(feature = "decode")]
+mod decode;
 mod dictionary;
 mod eds;
 mod emergency;
@@ -69,6 +73,8 @@ mod sdo;
 mod time;
 
 pub use data::{Data, DataType};
+#[cfg(feature = "decode")]
+pub use decode::CanOpenDecoder;
 pub use dictionary::{Access, Entry, Identity, Object, ObjectDictionary, ObjectKind};
 pub use eds::{Commissioning, DeviceInfo, Eds, EdsError};
 pub use emergency::{Emergency, error_code};

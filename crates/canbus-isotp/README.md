@@ -18,4 +18,6 @@ if let Some(answer) = ecu.recv(Some(Duration::from_secs(1)))? {
 `Link` is the protocol alone, without a bus, a clock or threads, for async programs and
 firmware. Without the default `std` feature the crate is `no_std` (it needs `alloc`).
 
+With the feature `decode`, `IsoTpDecoder` reads what others send to each other.
+
 In code, the crate is called `canbus_isotp`.

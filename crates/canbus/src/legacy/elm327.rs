@@ -167,6 +167,17 @@ impl TryFrom<&BusConfig> for Elm327Config {
 
 /// The adapters that say what they are. Others can't be told from any serial port.
 pub(crate) fn detect(_: &DetectOptions) -> Result<Vec<Detected>> {
+    #[allow(unused_mut)]
+    let mut detected = detect_ports()?;
+    #[cfg(all(
+        feature = "ble",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
+    detected.extend(super::ble::detect(NAME));
+    Ok(detected)
+}
+
+fn detect_ports() -> Result<Vec<Detected>> {
     crate::serial::detect_ports(NAME, |usb| {
         let product = usb.and_then(|usb| usb.product.as_deref());
         product.is_some_and(|p| {

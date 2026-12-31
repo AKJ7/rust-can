@@ -28,6 +28,7 @@ BACKENDS = {
     "socketcand": "Every system",
     "pcan": "Windows, Linux, macOS",
     "kvaser": "Windows, Linux",
+    "kvaser_mac": "macOS",
     "vector": "Windows",
     "tosun": "Windows, Linux",
     "zlg": "Windows",

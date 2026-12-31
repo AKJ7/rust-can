@@ -4,11 +4,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use canbus::{Error, ErrorKind, Listener, Message, Notifier, Result};
+use canbus::{Decoder as _, Decoders, Error, ErrorKind, Listener, Message, Notifier, Result};
 use canbus_io::{RotatingWriter, WriteOptions};
 
 use crate::bus_args::BusArgs;
 use crate::output::{Env, Stop, count};
+use crate::protocols::{self, ProtocolArgs};
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Args {
@@ -36,6 +37,9 @@ pub(crate) struct Args {
     /// End after this many seconds
     #[arg(short, long, value_name = "SECONDS", value_parser = seconds)]
     duration: Option<Duration>,
+
+    #[command(flatten)]
+    protocols: ProtocolArgs,
 
     #[command(flatten)]
     bus: BusArgs,
@@ -83,6 +87,8 @@ struct Recorder {
     /// Printed if there is none.
     file: Option<RotatingWriter>,
     env: Env,
+    /// What printed messages mean.
+    decoders: Option<Decoders>,
     /// Set when it needs no more.
     done: Stop,
     limit: Option<u64>,
@@ -92,6 +98,14 @@ struct Recorder {
 impl Recorder {
     fn progress(&self) -> std::sync::MutexGuard<'_, Progress> {
         self.progress.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn print(&mut self, msg: &Message) {
+        let mut line = canbus_io::display(msg).to_string();
+        if let Some(info) = self.decoders.as_mut().and_then(|d| d.feed(msg)) {
+            line = format!("{line}    {}", protocols::text(&info));
+        }
+        self.env.print(&(line + "\n"));
     }
 }
 
@@ -114,7 +128,7 @@ impl Listener for Recorder {
                     return;
                 }
             },
-            None => self.env.print(&format!("{}\n", canbus_io::display(msg))),
+            None => self.print(msg),
         }
         let recorded = {
             let mut progress = self.progress();
@@ -145,6 +159,11 @@ impl Listener for Recorder {
 }
 
 pub(crate) fn run(args: &Args, env: &Env) -> Result<()> {
+    let decoders = args.protocols.decoders();
+    if decoders.is_some() && args.file_name.is_some() {
+        let text = "--decode only works for printed messages; `can logconvert` decodes files";
+        return Err(Error::new(ErrorKind::Unsupported, text));
+    }
     // The bus first: a wrong name should not cost an old recording.
     let bus = args.bus.open()?;
     let file = match &args.file_name {
@@ -169,6 +188,7 @@ pub(crate) fn run(args: &Args, env: &Env) -> Result<()> {
     let recorder = Recorder {
         file,
         env: env.clone(),
+        decoders,
         done: done.clone(),
         limit: args.count,
         progress: Arc::clone(&progress),

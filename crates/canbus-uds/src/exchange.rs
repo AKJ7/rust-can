@@ -97,6 +97,31 @@ impl Timing {
     }
 }
 
+/// What differs between UDS and the protocols like it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Rules {
+    /// Whether a request asks for no positive response.
+    pub(crate) silent: fn(&[u8]) -> bool,
+    /// Whether a message answers a request.
+    pub(crate) answers: fn(&[u8], &[u8]) -> bool,
+    /// The error for a refusal, from the service and the code.
+    pub(crate) refusal: fn(u8, u8) -> UdsError,
+}
+
+impl Rules {
+    pub(crate) const UDS: Self = Self {
+        silent: |request| match request {
+            [service, sub, ..] => Service(*service).has_sub_function() && sub & 0x80 != 0,
+            _ => false,
+        },
+        answers,
+        refusal: |service, code| UdsError::Negative {
+            service: Service(service),
+            code: Nrc(code),
+        },
+    };
+}
+
 /// What to do next in an [`Exchange`].
 #[derive(Debug)]
 #[non_exhaustive]
@@ -140,6 +165,7 @@ enum State {
 /// ```
 #[derive(Debug)]
 pub struct Exchange {
+    rules: Rules,
     request: Vec<u8>,
     timing: Timing,
     /// Whether to end without an answer after a while.
@@ -153,13 +179,15 @@ pub struct Exchange {
 impl Exchange {
     /// Starts one with an encoded request.
     pub fn new(request: &[u8], timing: Timing, now: Duration) -> Self {
-        let has_sub = request
-            .first()
-            .is_some_and(|s| Service(*s).has_sub_function());
+        Self::with_rules(Rules::UDS, request, timing, now)
+    }
+
+    pub(crate) fn with_rules(rules: Rules, request: &[u8], timing: Timing, now: Duration) -> Self {
         Self {
+            rules,
             request: request.to_vec(),
             timing,
-            silent: has_sub && request.get(1).is_some_and(|sub| sub & 0x80 != 0),
+            silent: (rules.silent)(request),
             repeats: 0,
             end: now.saturating_add(timing.total),
             state: State::Ready(now),
@@ -188,11 +216,12 @@ impl Exchange {
     /// Takes a received message. Returns whether it belongs to this request; others are
     /// late answers, or were sent without a request.
     pub fn on_message(&mut self, message: &[u8], now: Duration) -> bool {
-        if !matches!(self.state, State::Waiting(_)) || !answers(&self.request, message) {
+        if !matches!(self.state, State::Waiting(_)) || !(self.rules.answers)(&self.request, message)
+        {
             return false;
         }
         let refusal = match message {
-            [0x7F, service, code, ..] => Some((Service(*service), Nrc(*code))),
+            [0x7F, service, code, ..] => Some((*service, Nrc(*code))),
             _ => None,
         };
         self.state = match refusal {
@@ -208,7 +237,7 @@ impl Exchange {
                 self.repeats += 1;
                 State::Ready(now.saturating_add(self.timing.busy_delay))
             }
-            Some((service, code)) => State::Done(Err(UdsError::Negative { service, code })),
+            Some((service, code)) => State::Done(Err((self.rules.refusal)(service, code.0))),
             None => State::Done(Ok(Some(message.to_vec()))),
         };
         true

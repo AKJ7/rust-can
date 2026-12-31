@@ -21,6 +21,8 @@ all-features = true
 default = ["std"]
 # IsoTp, which runs the protocol on a bus
 std = ["canbus-core/std"]
+# IsoTpDecoder, for traffic between others
+decode = []
 
 [dependencies]
 canbus-core.workspace = true
@@ -31,6 +33,10 @@ proptest.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 socketcan.workspace = true
+
+[[test]]
+name = "decode"
+required-features = ["decode"]
 
 [lints]
 workspace = true

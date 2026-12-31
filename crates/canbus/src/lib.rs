@@ -36,10 +36,10 @@
 //! - `virtual` (default): the `virtual_bus` module, a bus inside this process.
 //! - `socketcan` (default): the `socketcan` module. Does nothing except on Linux.
 //! - `socketcand`: the `socketcand` module, a client for socketcand servers.
-//! - `pcan`, `kvaser`, `vector`, `tosun`, `zlg`, `toomoss`, `ixxat`, `etas`, `nixnet`,
-//!   `nican`, `neovi`, `systec`, `iscan`, `neousys`, `usb2can`: the modules of the same names,
-//!   for those vendors' adapters. Their libraries are loaded when a bus opens, not needed to
-//!   build.
+//! - `pcan`, `kvaser`, `kvaser_mac`, `vector`, `tosun`, `zlg`, `toomoss`, `ixxat`, `etas`,
+//!   `nixnet`, `nican`, `neovi`, `systec`, `iscan`, `neousys`, `usb2can`: the modules
+//!   of the same names, for those vendors' adapters. Their libraries are loaded when a bus
+//!   opens, not needed to build.
 //! - `j2534`, `rp1210`: the `passthru` module, for vehicle diagnostic adapters with one of
 //!   those standard drivers.
 //! - `plin`, `kvaser_lin`, `vector_lin`, `tosun_lin`: LIN adapters, for the `lin` module.
@@ -48,6 +48,8 @@
 //!   `serial` module, for adapters that look like a serial port.
 //! - `elm327`, `elm327_vpw`, `elm327_kline`, `kline_raw`, `j1708`: the `legacy` module, for
 //!   ELM327 adapters and for vehicle buses from before CAN: J1850 VPW, K-Line and J1708.
+//!   `ble` adds Bluetooth Low Energy to the ELM327 ones. On Linux, building it needs the
+//!   development files of libdbus, or a C compiler with `ble_vendored`.
 //! - `gs_usb`, `cantact`, `canalystii`, `panda`: the `usb` module, for USB adapters with an
 //!   open protocol. (`usb` alone does nothing.)
 //! - `udp_multicast`, `canexplorer_remote`, `panda_udp`: the modules `udp_multicast`,
@@ -77,6 +79,8 @@ pub mod iscan;
 pub mod ixxat;
 #[cfg(all(feature = "kvaser", any(unix, windows)))]
 pub mod kvaser;
+#[cfg(all(feature = "kvaser_mac", any(unix, windows)))]
+pub mod kvaser_mac;
 #[cfg(all(
     any(
         feature = "elm327",

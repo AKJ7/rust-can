@@ -29,6 +29,8 @@ socketcand = []
 pcan = ["ffi"]
 # Kvaser adapters, through CANlib (canbus::kvaser)
 kvaser = ["ffi"]
+# Kvaser adapters on macOS, through MacCAN's driver (canbus::kvaser_mac)
+kvaser_mac = ["ffi"]
 # Vector adapters, through the XL Driver Library (canbus::vector). Windows only
 vector = ["ffi"]
 # TOSUN's, through libTSCAN (canbus::tosun)
@@ -87,6 +89,10 @@ elm327 = ["dep:serialport", "dep:libc"]
 elm327_vpw = ["dep:serialport", "dep:libc"]
 # and K-Line
 elm327_kline = ["dep:serialport", "dep:libc"]
+# These three over Bluetooth Low Energy (ble:// channels). On Linux, building this needs libdbus's development files,
+ble = ["elm327", "dep:btleplug", "dep:futures-util", "dep:tokio", "tokio?/rt-multi-thread"]
+# or a C compiler, to build it too
+ble_vendored = ["ble", "dep:dbus"]
 # K-Line through a plain cable (canbus::legacy::kline)
 kline_raw = ["dep:serialport", "dep:libc"]
 # SAE J1708 (canbus::legacy::j1708)
@@ -135,12 +141,18 @@ nusb = { workspace = true, optional = true }
 [target.'cfg(any(unix, windows))'.dependencies]
 serialport = { workspace = true, optional = true }
 
+[target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies.btleplug]
+workspace = true
+optional = true
+
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true, optional = true }
 # AsyncFd
 tokio = { workspace = true, features = ["net"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Only for its feature
+dbus = { workspace = true, optional = true }
 socketcan = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]

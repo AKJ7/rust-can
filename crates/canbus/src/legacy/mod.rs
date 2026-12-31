@@ -29,8 +29,30 @@
 //! - `bt://AA:BB:CC:DD:EE:FF`: an adapter with classic Bluetooth, which has to be paired. Its
 //!   RFCOMM channel can follow after a `/`; it is 1 otherwise. Linux only.
 //!
-//! Bluetooth Low Energy is not built in. An adapter that is reached through a library for it
-//! can be used as a [`Transport`].
+//! - `ble://OBDLink CX` or `ble://AA:BB:CC:DD:EE:FF`: an adapter with Bluetooth Low Energy,
+//!   by its name or address. macOS doesn't tell addresses, but has an identifier of its own
+//!   for each device, which detecting shows. This needs the feature `ble`.
+//!
+//! An adapter that is reached in another way can be used as a [`Transport`].
+//!
+//! # Bluetooth Low Energy
+//!
+//! The adapter doesn't have to be paired, but nothing else may be connected to it, such as an
+//! app on a phone. It is found within 20 s if it is on. The services that most adapters have
+//! are known. For others, the first is taken that can be written and notifies. If that is the
+//! wrong one, the channel can name the characteristics, by short or full UUIDs:
+//! `ble://OBDII?notify=FFF1&write=FFF2`.
+//!
+//! Detecting listens for 5 s, and reports those that have such a service or a name like that
+//! of an adapter. All are reported for `elm327`, but the other backends open them too.
+//!
+//! On Linux, this uses `BlueZ`, and building it needs the development files of libdbus, or a
+//! C compiler with the feature `ble_vendored`. `BlueZ` may insist on classic Bluetooth for
+//! adapters that have both. That is then used, as with `bt://`.
+//!
+//! On macOS, the system asks for the permission to use Bluetooth, for a program in a terminal on
+//! behalf of the terminal. It ends an app whose `Info.plist` doesn't say why it needs that, in
+//! `NSBluetoothAlwaysUsageDescription`.
 
 // Not every bus needs all that they share.
 #![cfg_attr(
@@ -47,6 +69,11 @@
 mod as_can;
 #[cfg(any(feature = "elm327", feature = "elm327_kline", feature = "elm327_vpw"))]
 mod at;
+#[cfg(all(
+    feature = "ble",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+mod ble;
 #[cfg(feature = "elm327")]
 pub mod elm327;
 #[cfg(any(feature = "elm327_kline", feature = "elm327_vpw"))]

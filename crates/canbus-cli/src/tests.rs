@@ -2,6 +2,7 @@
 
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -485,4 +486,120 @@ fn logconvert_writes_values() {
         "can logconvert {log} {other} --database {DATABASE}"
     ));
     assert_eq!(error.unwrap_err().kind(), ErrorKind::Unsupported);
+}
+
+#[test]
+fn logconvert_writes_protocols() {
+    let folder = Dir::new("protocols");
+    let (log, csv) = (folder.file("in.log"), folder.file("out.csv"));
+    write_log(
+        &log,
+        &[
+            (1, "7E0#0322F190"),
+            (2, "7E8#100862F190010203"),
+            (3, "7E8#210405"),
+            (4, "18EAFF80#ECFE00"),
+            (5, "123#0322F190"),
+        ],
+    );
+    can(&format!(
+        "can logconvert {log} {csv} --decode uds:7E0,7e8 --decode j1939"
+    ))
+    .unwrap();
+    let text = std::fs::read_to_string(&csv).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "timestamp,channel,id,protocol,text,payload");
+    let ends = [
+        ",7E0,UDS,ISO-TP SF (3 B): 22 F1 90 | UDS ReadDataByIdentifier F190,22F190",
+        ",7E8,ISO-TP,ISO-TP FF (total 8 B),",
+        ",7E8,UDS,ISO-TP complete (8 B): 62 F1 90 01 02 03 04 05 | UDS ReadDataByIdentifier \
+         answer F190: 01 02 03 04 05,62F1900102030405",
+        ",18EAFF80,J1939,\"J1939 EA00 Request 80 to all, P6: FEEC Vehicle Identification\",",
+    ];
+    assert_eq!(lines.len(), 1 + ends.len(), "{text}");
+    for (line, end) in lines[1..].iter().zip(ends) {
+        assert!(line.ends_with(end), "{line}");
+    }
+    let error = can(&format!("can logconvert {log} {log}.asc --decode uds")).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    for wrong in ["x", "uds:", "uds:zz", "uds:FFFFFFFFF"] {
+        let line = ["can", "logger", "--decode", wrong];
+        assert!(Cli::try_parse_from(line).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn printing_protocols() {
+    let bus = open("cli-protocols");
+    let line = "can logger -i virtual -c cli-protocols --decode canopen --decode uds:7E8";
+    let command = Running::new(line);
+    let out = command.out.clone();
+    send_until(&*bus, "705#05", || !out.lines().is_empty());
+    let lines = command.end().unwrap();
+    let end = "    CANopen heartbeat of node 5: operational";
+    assert!(lines[0].ends_with(end), "{}", lines[0]);
+}
+
+/// A control unit that knows these requests, all of whose answers fit into a frame.
+fn car(channel: &str) -> Arc<AtomicBool> {
+    let bus = open(channel);
+    let cleared = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cleared);
+    thread::spawn(move || {
+        while let Ok(Some(msg)) = bus.recv(Some(Duration::from_secs(20))) {
+            let data = msg.frame.data();
+            let answer: &[u8] = match &data[1..=usize::from(data[0])] {
+                [1, 0] => &[0x41, 0, 0x88, 0x10, 0, 0],
+                [1, 1] => &[0x41, 1, 0x81, 0x07, 0x01, 0x01],
+                [1, 5] => &[0x41, 5, 0x5A],
+                [1, 0x0C] => &[0x41, 0x0C, 0x27, 0x10],
+                [3] => &[0x43, 1, 0x04, 0x20],
+                [4] => {
+                    flag.store(true, Ordering::SeqCst);
+                    &[0x44]
+                }
+                _ => continue,
+            };
+            let mut answer = [&[u8::try_from(answer.len()).unwrap()], answer].concat();
+            answer.resize(8, 0x55);
+            let digits: Vec<_> = answer.iter().map(|b| format!("{b:02X}")).collect();
+            let frame = canbus_io::parse_frame(&format!("7E8#{}", digits.concat()));
+            bus.send(&frame.unwrap(), None).unwrap();
+        }
+    });
+    cleared
+}
+
+#[test]
+fn obd_without_a_car() {
+    let nobody = can("can obd -i virtual -c cli-obd-nobody").unwrap_err();
+    assert_eq!(nobody.kind(), ErrorKind::Timeout);
+}
+
+#[test]
+fn obd_asks_a_car() {
+    let was_cleared = car("cli-obd");
+    let lines = output("can obd -i virtual -c cli-obd").unwrap();
+    let expected = [
+        "Vehicle: doesn't say",
+        "",
+        "Control unit 7E8",
+        "  Warning lamp on, 1 fault code",
+        "  Tested: misfires, fuel system, components",
+        "  Not tested yet: catalyst",
+        "",
+        "Fault codes",
+        "  stored:",
+        "    7E8  P0420  Catalyst, bank 1: efficiency too low",
+        "  pending: the car doesn't say",
+        "  permanent: the car doesn't say",
+        "",
+        "Values",
+        "  7E8  Coolant temperature  50 °C",
+        "  7E8  Engine speed         2500 /min",
+    ];
+    assert_eq!(lines, expected);
+    let cleared = output("can obd -i virtual -c cli-obd --clear").unwrap();
+    assert_eq!(cleared, ["the fault codes are cleared"]);
+    assert!(was_cleared.load(Ordering::SeqCst));
 }

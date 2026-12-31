@@ -6,6 +6,7 @@
 //!   and firmware.
 //! - [`Address`] says which frames belong to a connection, and [`Config`] has the
 //!   protocol's parameters.
+//! - [`IsoTpDecoder`] reads what others send, for tools that show or record traffic.
 //!
 //! ```
 //! # #[cfg(feature = "std")] {
@@ -34,6 +35,7 @@
 //! # Features
 //!
 //! - `std` (default): [`IsoTp`]. Without it, the crate is `no_std` and needs `alloc`.
+//! - `decode`: [`IsoTpDecoder`].
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![no_std]
@@ -45,6 +47,8 @@ extern crate std;
 
 mod address;
 mod config;
+#[cfg(feature = "decode")]
+mod decode;
 mod error;
 mod link;
 mod pdu;
@@ -53,6 +57,8 @@ mod socket;
 
 pub use address::Address;
 pub use config::{Config, Format};
+#[cfg(feature = "decode")]
+pub use decode::IsoTpDecoder;
 pub use error::IsoTpError;
 pub use link::{Event, Link};
 #[cfg(feature = "std")]

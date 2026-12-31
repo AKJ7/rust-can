@@ -3,7 +3,12 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor
 version may break existing code. All crates share their version.
 
-## Unreleased
+## 0.6.0 (2026-12-30)
+
+UDS, OBD-II and the diagnostics before them, signal databases, decoding of recorded traffic,
+messages in batches, and a Python package that doesn't need python-can. 0.3.0 to 0.5.0 were never
+published, so for users of crates.io this release also has all that is listed under them. As
+before, nothing has been tested on a real adapter or with a vendor's driver.
 
 - **Receiving in batches:** `Bus::recv_batch` takes many messages at once, natively in SocketCAN
   (`recvmmsg`), in the backends of vendors' libraries and in the serial, USB and network ones.
@@ -26,6 +31,21 @@ version may break existing code. All crates share their version.
   messages of nodes that aren't there. Tested against `cantools`.
 - **`can decode`** shows the values in a log file or on a bus. `can viewer --database` shows them
   live, and `can logconvert --database` writes them to a CSV file.
+- **Older diagnostics:** `rust-can-uds` has KWP2000, over K-Line, ISO-TP and the VW group's TP 2.0,
+  and KW1281 and GMLAN, each behind a feature of its own. Tested against the simulated modules of
+  CANExplorer.
+- **OBD-II:** the feature `obd` of `rust-can-uds` finds out how a car wants to be asked, on CAN and
+  older buses, and reads values with units, fault codes with descriptions, test results and the VIN.
+  **`can obd`** prints all of it.
+- **Decoding traffic of others:** the trait `Decoder` says what frames mean and puts long messages
+  together, within limits on memory. ISO-TP, J1939, CANopen, UDS and the older diagnostics have
+  decoders behind the feature `decode`. `can viewer`, `can logger` and `can logconvert` show what
+  they say with `--decode`.
+- **Bluetooth Low Energy:** the feature `ble` opens ELM327 adapters as `ble://OBDLink CX` or by their
+  address, and detection finds them. It isn't on by default, also not in the program `can`, as
+  building it on Linux needs libdbus, or a C compiler with `ble_vendored`. Without it, such a
+  channel is now an error of the kind `Unavailable`.
+- `kvaser_mac`: Kvaser adapters on macOS, through MacCAN's driver.
 - **Python without python-can:** `rust_can` now has its own `Message`, `Bus`, `Notifier`,
   `BitTiming`, readers, writers and exceptions, with python-can's names, and python-can is
   optional. New are `recv_batch` with numpy columns, periodic messages that don't need the GIL,
@@ -40,11 +60,13 @@ version may break existing code. All crates share their version.
   passed. `docs/releasing.md` says how.
 - `zlg` gives classic and CAN FD frames in the order in which they arrived.
 
-## 0.5.0 (2026-12-29)
+Requires Rust 1.85, and a C compiler for the `tls` and `sqlite` features and `rust-can-cli`.
+The Python package needs Python 3.10.
 
-ISO-TP, J1939 and CANopen, and settings that can grow without breaking code. 0.3.0 and 0.4.0
-were never published, so for users of crates.io this release also has all that is listed
-under them. As before, nothing has been tested on a real adapter or with a vendor's driver.
+## 0.5.0 (2026-12-29, not published)
+
+ISO-TP, J1939 and CANopen, and settings that can grow without breaking code. As before,
+nothing has been tested on a real adapter or with a vendor's driver.
 
 - **Breaking:** `BusConfig`, `FdConfig` and `Message` are now `#[non_exhaustive]`, so that they can
   get new fields. Other crates can't build them with `BusConfig { … }` any more. Use

@@ -17,6 +17,7 @@
 //! - [`Bus`] sends and receives on one adapter channel; [`Filter`] selects what it
 //!   receives. [`AsyncBus`] is its async counterpart.
 //! - [`Listener`] consumes messages, for example to log them.
+//! - [`decoder`] says what frames of others mean. The protocol crates have the decoders.
 //! - [`lin`] has the same for LIN: [`LinFrame`](lin::LinFrame) and
 //!   [`LinBus`](lin::LinBus).
 //! - [`BitTiming`] and [`BitTimingFd`] describe bus timing, ported from python-can.
@@ -33,6 +34,7 @@ pub mod async_bus;
 pub mod batch;
 pub mod bit_timing;
 pub mod bus;
+pub mod decoder;
 pub mod error;
 pub mod error_frame;
 pub mod filter;
@@ -47,6 +49,7 @@ pub use async_bus::{AsyncBus, BoxFuture, DynAsyncBus};
 pub use batch::FrameBatch;
 pub use bit_timing::{BitTiming, BitTimingError, BitTimingFd, BitrateSegments, Samples, Segments};
 pub use bus::{Bus, BusExt, BusInfo, BusState, BusStats, Capabilities, CyclicTask, Messages};
+pub use decoder::{Decoder, Decoders};
 pub use error::{Error, ErrorKind, Result};
 pub use error_frame::{ControllerState, ErrorClass, ErrorFrame, ProtocolViolation};
 #[cfg(feature = "std")]

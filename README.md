@@ -7,7 +7,7 @@ break existing code; the [changelog](CHANGELOG.md) says what changed.
 
 ```toml
 [dependencies]
-rust-can = "0.5"
+rust-can = "0.6"
 ```
 
 ```rust
@@ -30,7 +30,8 @@ In code, the crate is called `canbus`.
 - **`rust-can-j1939`** has SAE J1939, the protocol of trucks, buses and farm machines.
 - **`rust-can-canopen`** has CANopen, the protocol of machines and drives, for devices and
   masters.
-- **`rust-can-uds`** has UDS, to diagnose and flash control units.
+- **`rust-can-uds`** has UDS, to diagnose and flash control units, OBD-II, and the diagnostics
+  before UDS: KWP2000, KW1281 and GMLAN.
 - **`rust-can-db`** has signal databases: what the bits of each message mean, from DBC, ARXML,
   KCD, SYM and DBF files.
 - **`rust-can-cli`** has the program `can`: python-can's command-line tools, without Python.
@@ -80,6 +81,8 @@ can player -i socketcan -c can0 drive.blf          # replay with the recorded ti
 can viewer -i slcan -c /dev/ttyACM0 -b 500k        # a live table
 can logconvert drive.blf drive.asc
 can decode car.dbc drive.blf                       # what the messages mean
+can obd -i elm327 -c /dev/ttyUSB0                  # a car's fault codes and values
+can viewer -i pcan -c PCAN_USBBUS1 --decode uds    # what others say in a protocol
 can hwtest pcan:PCAN_USBBUS1@500k socketcan:can0@500k   # do these two adapters work?
 ```
 
@@ -136,6 +139,45 @@ Flash::new().with_security(0x11, key).run(&ecu, &image, |progress| println!("{pr
 ```
 
 It also asks several control units at once, and has a simulated one for tests.
+
+## OBD-II, and diagnostics before UDS
+
+With the feature `obd`, `rust-can-uds` asks any car for what the law requires, on CAN and through
+ELM327 adapters also on the buses before it:
+
+```rust
+use canbus_uds::obd::{DtcKind, Obd};
+
+let mut car = Obd::connect(canbus::open("elm327:/dev/ttyUSB0".parse()?)?)?;
+println!("{:?}", car.vin()?);
+for reading in car.current_all()? {
+    for value in reading.values() {
+        println!("{}: {value}", reading.unit); // values with units
+    }
+}
+let codes = car.dtcs(DtcKind::Stored)?;
+```
+
+The features `kwp`, `tp20`, `kw1281` and `gmlan` have the protocols of older control units.
+[Its README](crates/canbus-uds/README.md) says which is for what.
+
+## Decoding what others say
+
+With the feature `decode`, the protocol crates also read conversations that they don't take part
+in, on a bus or from a log file:
+
+```rust
+use canbus::{Decoder, Decoders};
+
+let mut decoders = Decoders::new()
+    .with(IsoTpDecoder::new().carrying(UdsDecoder))
+    .with(J1939Decoder::new());
+for msg in canbus_io::read("drive.blf")? {
+    if let Some(info) = decoders.feed(&msg?) {
+        println!("{info}"); // ISO-TP SF (3 B): 22 F1 90 | UDS …
+    }
+}
+```
 
 ## J1939
 
@@ -216,6 +258,10 @@ if let Some(answer) = link.request(&request, Duration::from_secs(1))? {
 
 `canbus::open` presents them as a CAN bus, with the header as the identifier, as CANExplorer
 does.
+
+With the feature `ble`, ELM327 adapters are also reached by Bluetooth Low Energy, by their name or
+address: `elm327:ble://OBDLink CX@500k`. On Linux, building that needs the development files of
+libdbus, or a C compiler with `ble_vendored`.
 
 ## CAN XL
 
@@ -299,6 +345,7 @@ are on by default.
 | `socketcand` | Every system | simulated |
 | `pcan` | Windows, Linux, macOS | simulated |
 | `kvaser` | Windows, Linux | simulated |
+| `kvaser_mac` | macOS | simulated |
 | `vector` | Windows | simulated |
 | `tosun` | Windows, Linux | simulated |
 | `zlg` | Windows | simulated |
@@ -362,8 +409,10 @@ cd python && maturin develop && pytest    # the Python package; see its README
 ```
 
 Some tests need another program, and are skipped without it. `CANBUS_TEST_PYTHON` names a
-Python with python-can and msgpack, for `udp_multicast`. `CANBUS_TEST_CAN_SERVER` names one
-that can import CANExplorer's `can_server`, for `canexplorer_remote`.
+Python with python-can and msgpack, for `udp_multicast`, and with dbus-fast, for `ble://`.
+`CANBUS_TEST_CAN_SERVER` names one that can import CANExplorer's `can_server`, for
+`canexplorer_remote`. `CANEXPLORER_SOURCE` is the directory of CANExplorer, with its Python in
+`.venv`, to compare diagnostics and decoders.
 
 With two or more adapters on one cable, `CANBUS_TEST_RIG` checks that each hears the
 others:

@@ -22,6 +22,11 @@
 //!
 //! - `std` (default): all but the messages, [`Exchange`], [`Image`] and [`Server`]. Without it,
 //!   the crate is `no_std` and needs `alloc`.
+//! - `obd`: OBD-II (SAE J1979), which every car answers, in the module `obd`.
+//! - `kwp`, `tp20`, `kw1281`, `gmlan`: the modules of the same names, for control units from
+//!   before UDS.
+//! - `decode`: `UdsDecoder`, and a decoder in each of these modules, for traffic between
+//!   others.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![no_std]
@@ -35,6 +40,8 @@ mod auth;
 #[cfg(feature = "std")]
 mod client;
 mod codec;
+#[cfg(feature = "decode")]
+mod decode;
 mod dtc;
 #[cfg(feature = "std")]
 mod endpoint;
@@ -44,18 +51,37 @@ mod exchange;
 mod file;
 #[cfg(feature = "std")]
 mod flash;
+#[cfg(feature = "gmlan")]
+pub mod gmlan;
 mod image;
+#[cfg(feature = "kw1281")]
+pub mod kw1281;
+#[cfg(feature = "kwp")]
+pub mod kwp;
+#[cfg(any(feature = "kw1281", feature = "kwp"))]
+mod measured;
 mod memory;
 mod message;
+mod numbers;
+#[cfg(feature = "obd")]
+pub mod obd;
+#[cfg(any(feature = "gmlan", feature = "kwp", feature = "obd"))]
+mod sae;
 mod secured;
 mod server;
 mod service;
+#[cfg(feature = "std")]
+mod tester;
+#[cfg(feature = "tp20")]
+pub mod tp20;
 #[cfg(feature = "std")]
 mod transport;
 
 pub use auth::{Algorithm, AuthenticationRequest, AuthenticationResponse, Proof};
 #[cfg(feature = "std")]
 pub use client::Client;
+#[cfg(feature = "decode")]
+pub use decode::UdsDecoder;
 pub use dtc::{Dtc, DtcCode, DtcQuery, DtcReport, Snapshot, StatusMask, extended_data, snapshots};
 #[cfg(feature = "std")]
 pub use endpoint::{Answer, Connection, Endpoint, FUNCTIONAL, FUNCTIONAL_EXTENDED};

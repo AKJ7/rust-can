@@ -24,4 +24,6 @@ firmware. Without the default `std` feature the crate is `no_std` (it needs `all
 Not included: the extended transport protocol for more than 1785 bytes, J1939 on CAN FD
 (J1939-22), and what the parameters in a message mean, as SAE sells that list.
 
+With the feature `decode`, `J1939Decoder` reads what others send to each other.
+
 In code, the crate is called `canbus_j1939`.

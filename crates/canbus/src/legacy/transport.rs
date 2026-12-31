@@ -14,8 +14,7 @@ use crate::{Error, ErrorKind, Result};
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A connection to an adapter, for one that is reached in a way that isn't built in, such as
-/// Bluetooth Low Energy.
+/// A connection to an adapter, for one that is reached in a way that isn't built in.
 pub trait Transport: Send {
     /// Reads what there is, and waits up to `timeout` for the first byte. 0 means that the
     /// connection was closed.
@@ -82,16 +81,30 @@ pub(super) fn open(port: &Port) -> Result<(Box<dyn Transport>, bool)> {
                 false,
             ))
         }
-        Some(("bt" | "rfcomm", rest)) => Ok((Box::new(Socket(bluetooth(port, rest)?)), false)),
+        Some(("bt" | "rfcomm", rest)) => Ok((classic(port, rest)?, false)),
+        #[cfg(all(
+            feature = "ble",
+            any(target_os = "linux", target_os = "macos", windows)
+        ))]
+        Some(("ble", rest)) => Ok((super::ble::open(port, rest)?, false)),
+        #[cfg(not(all(
+            feature = "ble",
+            any(target_os = "linux", target_os = "macos", windows)
+        )))]
         Some(("ble", _)) => Err(Error::new(
-            ErrorKind::Unsupported,
-            format!("{address}: Bluetooth Low Energy is not built in; see `legacy::Transport`"),
+            ErrorKind::Unavailable,
+            format!("{address}: built without the `ble` feature, which this needs"),
         )),
         Some(_) => Err(Error::new(
             ErrorKind::Unsupported,
-            format!("{address}: only serial ports, socket:// and bt:// are supported"),
+            format!("{address}: only serial ports, socket://, bt:// and ble:// are supported"),
         )),
     }
+}
+
+/// Connects by classic Bluetooth.
+pub(super) fn classic(port: &Port, address: &str) -> Result<Box<dyn Transport>> {
+    Ok(Box::new(Socket(bluetooth(port, address)?)))
 }
 
 /// Not `TcpStream` itself, whose own `read` and `write` it would get in the way of.
@@ -308,9 +321,15 @@ mod tests {
 
     #[test]
     fn unknown_schemes() {
-        for address in ["ble://OBDII", "ftp://host"] {
-            let err = open(&Port::new(address, 1)).err().unwrap();
-            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        let err = open(&Port::new("ftp://host", 1)).err().unwrap();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        #[cfg(not(all(
+            feature = "ble",
+            any(target_os = "linux", target_os = "macos", windows)
+        )))]
+        {
+            let err = open(&Port::new("ble://OBDII", 1)).err().unwrap();
+            assert_eq!(err.kind(), ErrorKind::Unavailable);
         }
         let err = open(&Port::new("", 1)).err().unwrap();
         assert_eq!(err.kind(), ErrorKind::InvalidInput);

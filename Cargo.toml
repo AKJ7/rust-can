@@ -20,6 +20,7 @@ members = [
     "tests/sim-j2534",
     "tests/sim-kvaser",
     "tests/sim-kvaser-lin",
+    "tests/sim-maccan",
     "tests/sim-neousys",
     "tests/sim-neovi",
     "tests/sim-nican",
@@ -40,7 +41,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.85"
 authors = ["AKJ7 <akj123429@gmail.com>"]
@@ -52,13 +53,17 @@ repository = "https://github.com/AKJ7/rust-can"
 # rust-can-j1939, rust-can-canopen, rust-can-uds, rust-can-db and rust-can-cli; the names
 # canbus and canbus-core belong to another project on crates.io. In code they are canbus,
 # canbus_core, canbus_io, canbus_isotp, canbus_j1939, canbus_canopen, canbus_uds and canbus_db.
-canbus = { package = "rust-can", path = "crates/canbus", version = "0.5.0", default-features = false }
-canbus-core = { package = "rust-can-core", path = "crates/canbus-core", version = "0.5.0", default-features = false }
-canbus-db = { package = "rust-can-db", path = "crates/canbus-db", version = "0.5.0", default-features = false }
-canbus-isotp = { package = "rust-can-isotp", path = "crates/canbus-isotp", version = "0.5.0", default-features = false }
-canbus-j1939 = { package = "rust-can-j1939", path = "crates/canbus-j1939", version = "0.5.0", default-features = false }
-canbus-io = { package = "rust-can-io", path = "crates/canbus-io", version = "0.5.0", default-features = false }
+canbus = { package = "rust-can", path = "crates/canbus", version = "0.6.0", default-features = false }
+canbus-core = { package = "rust-can-core", path = "crates/canbus-core", version = "0.6.0", default-features = false }
+canbus-canopen = { package = "rust-can-canopen", path = "crates/canbus-canopen", version = "0.6.0", default-features = false }
+canbus-db = { package = "rust-can-db", path = "crates/canbus-db", version = "0.6.0", default-features = false }
+canbus-isotp = { package = "rust-can-isotp", path = "crates/canbus-isotp", version = "0.6.0", default-features = false }
+canbus-j1939 = { package = "rust-can-j1939", path = "crates/canbus-j1939", version = "0.6.0", default-features = false }
+canbus-uds = { package = "rust-can-uds", path = "crates/canbus-uds", version = "0.6.0", default-features = false }
+canbus-io = { package = "rust-can-io", path = "crates/canbus-io", version = "0.6.0", default-features = false }
 base64 = "0.22"
+# Bluetooth Low Energy. 0.13 needs Rust 1.89
+btleplug = "0.12"
 # The local time in ASC files
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4.5", features = ["derive"] }
@@ -83,6 +88,8 @@ nusb = "0.2.4"
 socket2 = { version = "0.6", features = ["all"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# The version that btleplug uses
+dbus = { version = "0.9", features = ["vendored"] }
 libc = "0.2"
 libloading = "0.8"
 # Without libudev, which only lists ports

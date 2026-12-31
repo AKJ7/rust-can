@@ -2,6 +2,8 @@
 
 mod block;
 pub(crate) mod client;
+#[cfg(feature = "decode")]
+pub(crate) mod listen;
 pub(crate) mod server;
 
 use core::time::Duration;

@@ -15,10 +15,16 @@ readme = "README.md"
 name = "can"
 path = "src/main.rs"
 
+[features]
+# ELM327 adapters with Bluetooth Low Energy. On Linux, building this needs libdbus's development files,
+ble = ["canbus/ble"]
+# or a C compiler, to build it too
+ble_vendored = ["canbus/ble_vendored"]
+
 [dependencies]
 # Every backend, as people who install this can't choose any later.
 canbus = { workspace = true, features = [
-    "virtual", "socketcan", "socketcand", "pcan", "kvaser", "vector",
+    "virtual", "socketcan", "socketcand", "pcan", "kvaser", "kvaser_mac", "vector",
     "tosun", "zlg", "toomoss", "ixxat", "etas", "nixnet", "nican", "neovi", "systec", "iscan",
     "neousys", "usb2can", "j2534", "rp1210", "plin",
     "kvaser_lin", "vector_lin", "tosun_lin", "slcan", "serial", "robotell", "seeedstudio",
@@ -27,6 +33,10 @@ canbus = { workspace = true, features = [
     "elm327", "elm327_kline", "elm327_vpw", "j1708", "kline_raw",
 ] }
 canbus-db.workspace = true
+canbus-canopen = { workspace = true, features = ["decode"] }
+canbus-isotp = { workspace = true, features = ["decode"] }
+canbus-j1939 = { workspace = true, features = ["decode"] }
+canbus-uds = { workspace = true, features = ["std", "decode", "obd", "kwp", "tp20", "kw1281", "gmlan"] }
 canbus-io = { workspace = true, features = ["blf", "gz", "mf4", "sqlite"] }
 chrono.workspace = true
 clap.workspace = true

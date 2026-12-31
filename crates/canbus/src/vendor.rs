@@ -50,7 +50,10 @@ pub(crate) enum Reading<M = Message> {
     #[allow(dead_code)] // depends on the backends
     Lost(Error),
     /// Something that is not for the program. There may be more.
-    #[cfg_attr(not(any(feature = "pcan", feature = "vector")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(feature = "pcan", feature = "vector", feature = "kvaser_mac")),
+        allow(dead_code)
+    )]
     Skip,
     /// Nothing is waiting.
     Empty,

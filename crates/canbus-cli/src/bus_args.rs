@@ -115,6 +115,10 @@ impl BusArgs {
     }
 
     pub(crate) fn open(&self) -> Result<Arc<dyn Bus>> {
+        self.open_own().map(Into::into)
+    }
+
+    pub(crate) fn open_own(&self) -> Result<Box<dyn Bus>> {
         let bus = self.config()?.open().map_err(crate::detect::hint)?;
         if !self.filter.is_empty() {
             bus.set_filters(&self.filter)?;
@@ -123,6 +127,6 @@ impl BusArgs {
         }
         let info = bus.info();
         log::info!("opened {} {}", info.interface, info.channel);
-        Ok(bus.into())
+        Ok(bus)
     }
 }

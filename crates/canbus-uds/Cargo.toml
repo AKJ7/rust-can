@@ -21,6 +21,18 @@ all-features = true
 default = ["std"]
 # Client and Endpoint, which run the protocol on a bus
 std = ["canbus-core/std", "canbus-isotp/std"]
+# UdsDecoder and those of the other protocols, for traffic between others
+decode = ["canbus-isotp/decode"]
+# KWP2000, ISO 14230 (canbus_uds::kwp)
+kwp = []
+# TP 2.0, the transport protocol of the VW group (canbus_uds::tp20)
+tp20 = []
+# KW1281, the VW group's protocol before KWP2000 (canbus_uds::kw1281)
+kw1281 = []
+# GMLAN diagnostics, GMW3110 (canbus_uds::gmlan)
+gmlan = []
+# OBD-II, SAE J1979 (canbus_uds::obd)
+obd = []
 
 [dependencies]
 bitflags.workspace = true
@@ -28,8 +40,20 @@ canbus-core.workspace = true
 canbus-isotp.workspace = true
 
 [dev-dependencies]
-canbus = { workspace = true, features = ["virtual", "socketcan"] }
+canbus = { workspace = true, features = ["virtual", "socketcan", "elm327", "elm327_vpw", "elm327_kline"] }
 proptest.workspace = true
+
+[[test]]
+name = "before_uds"
+required-features = ["std", "kwp", "tp20", "kw1281", "gmlan"]
+
+[[test]]
+name = "decode"
+required-features = ["decode", "kwp", "tp20", "kw1281", "gmlan", "obd"]
+
+[[test]]
+name = "obd"
+required-features = ["std", "obd"]
 
 [lints]
 workspace = true

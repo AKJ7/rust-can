@@ -21,6 +21,8 @@ all-features = true
 default = ["std"]
 # J1939, which runs a node on a bus with a thread
 std = ["canbus-core/std"]
+# J1939Decoder, for traffic between others
+decode = []
 
 [dependencies]
 canbus-core.workspace = true
@@ -31,6 +33,10 @@ proptest.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 socketcan.workspace = true
+
+[[test]]
+name = "decode"
+required-features = ["decode"]
 
 [lints]
 workspace = true

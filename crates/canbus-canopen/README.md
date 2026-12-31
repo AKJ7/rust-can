@@ -42,4 +42,6 @@ Not included: CANopen FD, safety-relevant objects (CiA 304), automatic start-up 
 redundant masters (CiA 302), device profiles such as CiA 402, and XML device descriptions
 (CiA 311).
 
+With the feature `decode`, `CanOpenDecoder` reads what others send to each other.
+
 In code, the crate is called `canbus_canopen`.

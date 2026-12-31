@@ -1,23 +1,18 @@
 //! [`Client`]: a tester that asks one control unit.
 
-use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::ToString as _;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::time::Duration;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::sync::MutexGuard;
+use std::thread;
 use std::time::Instant;
-
-use canbus_core::{Error, ErrorKind};
 
 use crate::auth::{AuthenticationRequest, AuthenticationResponse};
 use crate::dtc::{Dtc, DtcCode, DtcQuery, DtcReport, StatusMask};
 use crate::error::{Result, UdsError};
 use crate::event::{EventRequest, EventResponse};
-use crate::exchange::{Exchange, Step, Timing};
+use crate::exchange::{Rules, Timing};
 use crate::file::{FileRequest, FileResponse, FileUpload};
 use crate::memory::MemoryArea;
 use crate::message::{DataPart, Definition, LinkControl, Request, Response, SessionTiming};
@@ -25,10 +20,14 @@ use crate::service::{
     CommunicationControl, CommunicationType, IoControl, PeriodicRate, Reset, RoutineControl,
     Service, Session,
 };
+use crate::tester::{Inner, Present, Tester};
 use crate::transport::Transport;
 
-/// How many messages that nobody asked for are kept.
-const QUEUE_SIZE: usize = 1024;
+/// Asks for no answer.
+const PRESENT: Present = Present {
+    request: &[Service::TESTER_PRESENT.0, 0x80],
+    answered: false,
+};
 /// How long [`Client::listen`] keeps others from sending.
 const LISTEN: Duration = Duration::from_millis(20);
 /// The longest message of ISO-TP without its extension of 2016.
@@ -65,134 +64,15 @@ const MAX_MESSAGE: usize = 4095;
 /// ```
 #[derive(Debug)]
 pub struct Client<T: Transport> {
-    inner: Arc<Mutex<Inner<T>>>,
-    keep_alive: Mutex<Option<KeepAlive>>,
+    tester: Tester<T>,
     max_block_len: usize,
-}
-
-#[derive(Debug)]
-struct Inner<T> {
-    transport: T,
-    timing: Timing,
-    /// What the session asks for.
-    session: Option<SessionTiming>,
-    /// What the time of an [`Exchange`] counts from.
-    start: Instant,
-    /// Messages that no request was about.
-    unasked: VecDeque<Vec<u8>>,
-    last_sent: Instant,
-    /// How often to send `TesterPresent` when nothing else is.
-    interval: Option<Duration>,
-}
-
-#[derive(Debug)]
-struct KeepAlive {
-    /// The thread ends when this is dropped.
-    stop: Option<Sender<()>>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Drop for KeepAlive {
-    fn drop(&mut self) {
-        drop(self.stop.take());
-        if let Some(thread) = self.thread.take() {
-            // It doesn't panic.
-            let _ = thread.join();
-        }
-    }
-}
-
-impl<T: Transport> Inner<T> {
-    fn now(&self) -> Duration {
-        self.start.elapsed()
-    }
-
-    fn keep(&mut self, message: Vec<u8>) {
-        // A refusal of the TesterPresent in the background is of no use to anybody.
-        if message.first() == Some(&0x7F) && message.get(1) == Some(&Service::TESTER_PRESENT.0) {
-            return;
-        }
-        if self.unasked.len() == QUEUE_SIZE {
-            self.unasked.pop_front();
-        }
-        self.unasked.push_back(message);
-    }
-
-    /// Takes what has already arrived, so that it isn't mistaken for an answer.
-    fn drain(&mut self) -> Result<()> {
-        // Not for ever, if a control unit never stops sending.
-        for _ in 0..QUEUE_SIZE {
-            match self.transport.recv(Some(Duration::ZERO)) {
-                Ok(Some(message)) => self.keep(message),
-                Ok(None) => break,
-                // A message that didn't arrive completely, and wasn't asked for.
-                Err(UdsError::Transport(e))
-                    if matches!(e.kind(), ErrorKind::Timeout | ErrorKind::Operation) => {}
-                // One that couldn't be read.
-                Err(UdsError::Malformed(_)) => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(())
-    }
-
-    fn exchange(&mut self, request: &[u8]) -> Result<Option<Vec<u8>>> {
-        self.drain()?;
-        let timing = match self.session {
-            Some(session) => self.timing.in_session(session),
-            None => self.timing,
-        };
-        let mut exchange = Exchange::new(request, timing, self.now());
-        loop {
-            let now = self.now();
-            match exchange.poll(now) {
-                Step::Send => {
-                    self.transport.send(request)?;
-                    self.last_sent = Instant::now();
-                    exchange.sent(self.now());
-                }
-                Step::Wait(until) => {
-                    let wait = until.saturating_sub(now);
-                    if let Some(message) = self.transport.recv(Some(wait))? {
-                        if !exchange.on_message(&message, self.now()) {
-                            self.keep(message);
-                        }
-                    }
-                }
-                Step::Done(result) => return result,
-            }
-        }
-    }
-
-    /// Sends `TesterPresent` if it is time, and returns when to look again.
-    fn stay(&mut self) -> Option<Duration> {
-        let interval = self.interval?;
-        let due = interval.saturating_sub(self.last_sent.elapsed());
-        if !due.is_zero() {
-            return Some(due);
-        }
-        // If the bus fails, the next request says so.
-        let _ = self.transport.send(&[Service::TESTER_PRESENT.0, 0x80]);
-        self.last_sent = Instant::now();
-        Some(interval)
-    }
 }
 
 impl<T: Transport> Client<T> {
     /// Uses a transport for one control unit.
     pub fn new(transport: T) -> Self {
-        let now = Instant::now();
         Self {
-            inner: Arc::new(Mutex::new(Inner {
-                transport,
-                timing: Timing::default(),
-                session: None,
-                start: now,
-                unasked: VecDeque::new(),
-                last_sent: now,
-                interval: None,
-            })),
-            keep_alive: Mutex::new(None),
+            tester: Tester::new(transport, Rules::UDS, PRESENT),
             max_block_len: MAX_MESSAGE,
         }
     }
@@ -213,7 +93,7 @@ impl<T: Transport> Client<T> {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner<T>> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+        self.tester.lock()
     }
 
     // Requests of any kind
@@ -331,44 +211,12 @@ impl<T: Transport> Client<T> {
     where
         T: Send + 'static,
     {
-        if interval.is_zero() {
-            return Err(UdsError::invalid("the interval has to be longer than zero"));
-        }
-        self.stop_keep_alive();
-        self.lock().interval = Some(interval);
-        let (stop, stopped) = mpsc::channel();
-        let inner = Arc::clone(&self.inner);
-        let thread = thread::Builder::new()
-            .name("canbus-uds".to_string())
-            .spawn(move || {
-                let mut wait = interval;
-                while stopped.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
-                    let mut inner = inner.lock().unwrap_or_else(PoisonError::into_inner);
-                    wait = inner.stay().unwrap_or(interval);
-                }
-            })
-            .map_err(|e| {
-                Error::new(ErrorKind::Initialization, "can't start a thread").with_source(e)
-            })?;
-        let mut slot = self
-            .keep_alive
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        *slot = Some(KeepAlive {
-            stop: Some(stop),
-            thread: Some(thread),
-        });
-        Ok(())
+        self.tester.keep_alive(interval)
     }
 
     /// Ends [`Client::keep_alive`].
     pub fn stop_keep_alive(&self) {
-        self.lock().interval = None;
-        let mut slot = self
-            .keep_alive
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        *slot = None;
+        self.tester.stop_keep_alive();
     }
 
     // Data

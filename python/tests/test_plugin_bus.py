@@ -197,8 +197,8 @@ def test_ctrl_c_ends_receiving(tmp_path):
     code = """if True:
         import can
         with can.Bus("ctrl-c", interface="rust_virtual") as bus:
-            print("ready", flush=True)
             try:
+                print("ready", flush=True)
                 bus.recv()
             except KeyboardInterrupt:
                 print("interrupted")
@@ -207,6 +207,7 @@ def test_ctrl_c_ends_receiving(tmp_path):
         [sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, cwd=tmp_path
     )
     assert process.stdout.readline() == "ready\n"
+    time.sleep(0.2)  # until it waits in `recv`
     process.send_signal(signal.SIGINT)
     assert process.communicate(timeout=10)[0] == "interrupted\n"
 

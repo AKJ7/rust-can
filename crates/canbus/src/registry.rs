@@ -86,6 +86,10 @@ const BUILTIN: &[Builtin] = &[
     Builtin::new("pcan", crate::pcan::open)
         .detecting(crate::pcan::detect)
         .checking(crate::pcan::check),
+    #[cfg(all(feature = "kvaser_mac", any(unix, windows)))]
+    Builtin::new("kvaser_mac", crate::kvaser_mac::open)
+        .detecting(crate::kvaser_mac::detect)
+        .checking(crate::kvaser_mac::check),
     #[cfg(all(feature = "vector", any(unix, windows)))]
     Builtin::new("vector", crate::vector::open)
         .detecting(crate::vector::detect)
@@ -224,6 +228,7 @@ pub(crate) const FEATURES: &[&str] = &[
     "kline_raw",
     "kvaser",
     "kvaser_lin",
+    "kvaser_mac",
     "neousys",
     "neovi",
     "nican",

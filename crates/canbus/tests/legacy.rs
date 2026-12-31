@@ -1122,3 +1122,114 @@ mod pseudo_terminal {
         }
     }
 }
+
+/// Bluetooth Low Energy as btleplug has it on Linux, with a script in place of `BlueZ`. Runs if
+/// `CANBUS_TEST_PYTHON` is a Python that has dbus-fast.
+#[cfg(all(feature = "ble", target_os = "linux"))]
+mod ble {
+    use std::process::Command;
+    use std::{env, fs};
+
+    use canbus::detect::{DetectOptions, detect};
+
+    use super::*;
+
+    const PORT_FILE: &str = "CANBUS_TEST_BLE_PORT";
+
+    #[test]
+    fn with_a_simulated_bluez() {
+        let Some(python) = env::var_os("CANBUS_TEST_PYTHON") else {
+            eprintln!("skipped: CANBUS_TEST_PYTHON is not set");
+            return;
+        };
+        let port = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ble-port");
+        let status = Command::new(python)
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/python/fake_bluez.py"
+            ))
+            .arg(&port)
+            .arg(env::current_exe().unwrap())
+            .args(["--exact", "ble::inside", "--ignored", "--nocapture"])
+            .env(PORT_FILE, &port)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    fn channel(device: &str) -> BusConfig {
+        BusConfig::new("elm327", format!("ble://{device}"))
+    }
+
+    #[test]
+    #[ignore = "started by `with_a_simulated_bluez`"]
+    fn inside() {
+        let elms = Elms::new(Model::ObdLink, "elm327");
+        let port_file = env::var_os(PORT_FILE).expect("not started by the other test");
+        fs::write(&port_file, elms.port.to_string()).unwrap();
+
+        // By name, and frames in both directions.
+        let bus = elms.open(channel("obdlink cx"));
+        let other = elms.open(elms.config());
+        let frames = [data(0x123, &[1, 2, 3]), ext(0x18DA_F110, &[0xFF; 8])];
+        for frame in &frames {
+            bus.send(frame, SECOND).unwrap();
+            assert_eq!(next(&*other), *frame);
+            elms.settled();
+            other.send(frame, SECOND).unwrap();
+            assert_eq!(next(&*bus), *frame);
+            elms.settled();
+        }
+        // Only one can be connected, so this fails unless closing disconnects.
+        drop(bus);
+
+        // By address, with given characteristics, and in an async program.
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let given = "AA:BB:CC:DD:EE:01?notify=FFF1&write=FFF2";
+            drop(elms.open(channel(given)));
+        });
+
+        let err = refused(channel("OBDLink CX?notify=FFF1&write=FFF3"));
+        assert_eq!(err.kind(), ErrorKind::Initialization);
+        assert!(err.to_string().contains("fff3"), "{err}");
+
+        let report = detect(&DetectOptions::default().with_interfaces(["elm327"]));
+        let found: Vec<_> = report.backends[0]
+            .outcome
+            .channels()
+            .iter()
+            .filter(|c| c.config.channel.starts_with("ble://"))
+            .map(|c| (c.config.channel.as_str(), c.description.as_str()))
+            .collect();
+        let expected = [
+            (
+                "ble://AA:BB:CC:DD:EE:01",
+                "OBDLink CX, Bluetooth Low Energy",
+            ),
+            ("ble://AA:BB:CC:DD:EE:04", "Dual OBD, Bluetooth Low Energy"),
+        ];
+        assert_eq!(found, expected);
+
+        // Out of reach while it is in use.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        fs::write(&port_file, port.to_string()).unwrap();
+        let address = elms.address();
+        let (sender, streams) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let (client, _) = listener.accept().unwrap();
+            let adapter = TcpStream::connect(address.trim_start_matches("socket://")).unwrap();
+            sender.send(client.try_clone().unwrap()).unwrap();
+            let (mut from, mut to) = (client.try_clone().unwrap(), adapter.try_clone().unwrap());
+            thread::spawn(move || io::copy(&mut from, &mut to));
+            let (mut from, mut to) = (adapter, client);
+            let _ = io::copy(&mut from, &mut to);
+        });
+        let bus = elms.open(channel("OBDLink CX"));
+        let client = streams.recv().unwrap();
+        client.shutdown(std::net::Shutdown::Both).unwrap();
+        let err = bus.recv(Some(Duration::from_secs(5))).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Closed);
+    }
+}

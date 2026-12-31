@@ -5,12 +5,13 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
-use canbus::{Error, ErrorKind, IdExt as _, Message, Result};
+use canbus::{Decoder as _, Decoders, Error, ErrorKind, IdExt as _, Message, Result};
 use canbus_db::{Database, Decoded};
 
 use crate::database::{LoadArgs, decode};
 use crate::logger::write_options;
 use crate::output::{Env, count};
+use crate::protocols::{self, ProtocolArgs};
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Args {
@@ -29,11 +30,21 @@ pub(crate) struct Args {
 
     #[command(flatten)]
     load: LoadArgs,
+
+    #[command(flatten)]
+    protocols: ProtocolArgs,
 }
 
 pub(crate) fn run(args: &Args, env: &Env) -> Result<()> {
     if let Some(database) = &args.database {
+        if args.protocols.decoders().is_some() {
+            let text = "either --database or --decode";
+            return Err(Error::new(ErrorKind::Unsupported, text));
+        }
         return write_values(args, &args.load.open(database)?, env);
+    }
+    if let Some(decoders) = args.protocols.decoders() {
+        return write_protocols(args, decoders, env);
     }
     let options = write_options(args.compression_level);
     let done = canbus_io::convert_with(&args.input, &args.output, options)?;
@@ -51,12 +62,18 @@ pub(crate) fn run(args: &Args, env: &Env) -> Result<()> {
     Ok(())
 }
 
-fn write_values(args: &Args, db: &Database, env: &Env) -> Result<()> {
+/// Reads the input, and writes rows for some of its messages.
+fn write_table(
+    args: &Args,
+    header: &str,
+    env: &Env,
+    mut rows: impl FnMut(&mut Table, &Message) -> io::Result<()>,
+) -> Result<u64> {
     let extension = args.output.extension().unwrap_or_default();
     if !extension.eq_ignore_ascii_case("csv") {
         return Err(Error::new(
             ErrorKind::Unsupported,
-            "values can only be written to a csv file",
+            "values and protocols can only be written to a csv file",
         ));
     }
     // Before the output is replaced
@@ -73,28 +90,67 @@ fn write_values(args: &Args, db: &Database, env: &Env) -> Result<()> {
         out: BufWriter::new(File::create(&args.output).map_err(failed)?),
         rows: 0,
     };
-    let header = "timestamp,channel,id,message,signal,value,unit,text\n";
     table.out.write_all(header.as_bytes()).map_err(failed)?;
-    let mut unknown = 0;
     for msg in &mut messages {
         if env.stop.is_set() {
             break;
         }
-        let msg = msg?;
-        match decode(db, &msg.frame) {
-            Some(decoded) => table.add(&msg, &decoded, "").map_err(failed)?,
-            None => unknown += 1,
-        }
+        rows(&mut table, &msg?).map_err(failed)?;
     }
     table.out.flush().map_err(failed)?;
-    eprintln!("wrote {}", count(table.rows, "value"));
+    if messages.skipped_lines() > 0 {
+        let places = count(messages.skipped_lines(), "place");
+        log::warn!("the input is damaged in {places}");
+    }
+    Ok(table.rows)
+}
+
+fn write_values(args: &Args, db: &Database, env: &Env) -> Result<()> {
+    let header = "timestamp,channel,id,message,signal,value,unit,text\n";
+    let mut unknown = 0;
+    let written = write_table(args, header, env, |table, msg| {
+        match decode(db, &msg.frame) {
+            Some(decoded) => table.add(msg, &decoded, "")?,
+            None => unknown += 1,
+        }
+        Ok(())
+    })?;
+    eprintln!("wrote {}", count(written, "value"));
     if unknown > 0 {
         let unknown = count(unknown, "message");
         log::warn!("left out {unknown} that the database doesn't have");
     }
-    if messages.skipped_lines() > 0 {
-        let places = count(messages.skipped_lines(), "place");
-        log::warn!("the input is damaged in {places}");
+    Ok(())
+}
+
+/// The payload is the whole message that the lowest protocol put together.
+fn write_protocols(args: &Args, mut decoders: Decoders, env: &Env) -> Result<()> {
+    let header = "timestamp,channel,id,protocol,text,payload\n";
+    let mut unknown = 0;
+    let written = write_table(args, header, env, |table, msg| {
+        let Some(info) = decoders.feed(msg) else {
+            unknown += 1;
+            return Ok(());
+        };
+        let channel = msg.channel.as_ref().map(ToString::to_string);
+        let highest = info.layers().last().unwrap_or(&info);
+        writeln!(
+            table.out,
+            "{:.6},{},{},{},{},{}",
+            msg.timestamp.as_secs_f64(),
+            field(&channel.unwrap_or_default()),
+            protocols::id_text(msg.frame.id()),
+            field(highest.protocol),
+            field(&protocols::text(&info)),
+            protocols::hex(info.payload.as_deref().unwrap_or_default()),
+        )?;
+        table.rows += 1;
+        Ok(())
+    })?;
+    eprintln!("wrote {}", count(written, "row"));
+    if unknown > 0 {
+        let unknown = count(unknown, "message");
+        log::warn!("left out {unknown} of other protocols");
     }
     Ok(())
 }
